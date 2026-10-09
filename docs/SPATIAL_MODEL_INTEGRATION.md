@@ -48,7 +48,7 @@ The branch includes a minimal, safe integration scaffold:
 - Tests for the unconfigured and missing-repository states.
 - README documentation clarifying that this is only a readiness check, not inference.
 
-The API reports `integrationImplemented: false` on purpose. It does not execute the model, download weights, install CUDA packages, or change the existing SwarmUI route. InSpatio's own single-image scene preparation and end-to-end output still need a local smoke test before a generation endpoint or UI control can be implemented reliably.
+The branch now includes a single-process, single-worker subprocess adapter, async job endpoints, and a basic frontend panel. It does not download weights or install CUDA packages, and it does not change the existing SwarmUI route. The end-to-end inference path still needs a local smoke test. The current adapter requires a prepared scene template and reuses its depth/camera metadata, so arbitrary uploaded images should not be treated as correctly prepared until the official depth preparation workflow is wired in.
 
 ## Local validation steps
 
@@ -56,8 +56,9 @@ The API reports `integrationImplemented: false` on purpose. It does not execute 
 2. Without configuration, expect `state: "not_configured"`.
 3. Set `INSPATIO_WORLD_ROOT` and `INSPATIO_WORLD_PYTHON` in `.env.local` to the real checkout and its inference environment. Restart the API.
 4. Review the endpoint's missing source files and checkpoint paths. A `ready_for_smoke_test` result only means the expected paths exist, not that the model can load or generate.
-5. Run the official InSpatio example directly in its own environment before building a worker adapter.
-6. Run the existing backend tests and frontend build to ensure core RoomStudio functionality remains unaffected.
+5. Configure `INSPATIO_SCENE_TEMPLATE` to a valid prepared single-image scene, then run the official InSpatio example directly in its own environment.
+6. Upload a test room photo in RoomStudio and submit a viewpoint job. Compare output quality and confirm that source, render, mask, and prediction artifacts are produced as expected.
+7. Run the backend tests and frontend build to ensure core RoomStudio functionality remains unaffected.
 
 ## References
 
@@ -70,3 +71,15 @@ InSpatio. (2026, March 4). *InSpatio-WorldFM: An open-source real-time generativ
 Wan Team. (2025). *Wan2.1: Open and advanced large-scale video generative models* [Computer software]. GitHub. https://github.com/Wan-Video/Wan2.1
 
 Wan Team. (n.d.). *Wan2.2* [Computer software]. GitHub. https://github.com/Wan-Video/Wan2.2
+
+
+## Async worker API scaffold
+
+The branch adds these endpoints:
+- `POST /api/spatial/inspatio/jobs` accepts a validated `sourceImage` data URL and one of the named presets (`orbit`, `zoom`, `static`), then returns a UUID job ID.
+- `GET /api/spatial/inspatio/jobs/{job_id}` returns state, timestamps, elapsed time, error text, and a bounded log tail.
+- `GET /api/spatial/inspatio/jobs/{job_id}/result` streams the MP4 only after completion.
+
+The worker uses a bounded in-memory queue and one daemon worker thread. It invokes the dedicated Python executable with an argument list and `shell=False`, applies a timeout, and stores per-job artifacts under the ignored output directory. Job state is not persistent across API restarts. A production deployment should move jobs/metadata to persistent storage and add authentication, cleanup/retention, cancellation, and process-level coordination if multiple API workers are used.
+
+**Known integration limitation:** the UI's trajectory options are currently labels/prompt hints, not distinct camera matrices. The official prepared-scene runner consumes `input/target_tcw.txt`; generating true orbit and zoom trajectories requires constructing validated per-frame camera matrices. Also, the current adapter substitutes the uploaded image into a prepared template while retaining that template's depth metadata. Wire the official depth-estimation preparation flow before evaluating unrelated images for quality.
