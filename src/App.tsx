@@ -51,7 +51,7 @@ export default function App() {
   async function generate() {
     if (!apiBase) {
       setStatus("Demo mode");
-      setApiMessage("No local AI backend configured. The room editor and 3D scene work now; set VITE_API_BASE_URL and implement POST /api/design/generate to connect your GPU pipeline.");
+      setApiMessage("No local API configured. The editor works in demo mode. Set VITE_API_BASE_URL in .env.local, restart Vite, and start the local API.");
       setResult(null); return;
     }
     setBusy(true); setStatus("Sending design request…"); setApiMessage("");
@@ -60,7 +60,14 @@ export default function App() {
         method:"POST", headers:{"Content-Type":"application/json"},
         body:JSON.stringify({prompt,style,roomType,dimensions:{width:roomWidth,depth:roomDepth},items:validItems,sourceImage:photo})
       });
-      if (!response.ok) throw new Error(`Backend returned ${response.status}`);
+      if (!response.ok) {
+        let detail = `Backend returned HTTP ${response.status}`;
+        try {
+          const errorBody = await response.json();
+          if (typeof errorBody.detail === "string") detail = errorBody.detail;
+        } catch { /* keep the HTTP status message */ }
+        throw new Error(detail);
+      }
       const data = await response.json();
       if (data.imageUrl) setResult(data.imageUrl);
       else if (data.imageDataUrl) setResult(data.imageDataUrl);
@@ -104,7 +111,7 @@ export default function App() {
         <button className="generate-btn" onClick={generate} disabled={busy}><WandSparkles size={17}/>{busy?"Generating…":"Generate design"}<span className="local-pill">LOCAL</span></button>
         <p className="privacy-note"><Check size={13}/> Your GPU runs the generation locally when connected.</p>
         {apiMessage&&<div className="notice">{apiMessage}</div>}
-        <div className="sidebar-bottom"><span className="gpu-indicator"/><div><strong>GPU pipeline</strong><small>{apiBase?"Configured endpoint":"Not connected · demo mode"}</small></div><button className="tiny-icon" title="Connection details" onClick={()=>setApiMessage("Set VITE_API_BASE_URL in .env.local to your secured backend. The frontend expects POST /api/design/generate.")}>ⓘ</button></div>
+        <div className="sidebar-bottom"><span className="gpu-indicator"/><div><strong>GPU pipeline</strong><small>{apiBase?"Configured endpoint":"Not connected · demo mode"}</small></div><button className="tiny-icon" title="Connection details" onClick={()=>setApiMessage("Set VITE_API_BASE_URL in .env.local, start the local API, then configure a ComfyUI API workflow using workflows/README.md.")}>ⓘ</button></div>
       </aside>
       <section className="main-panel">
         <div className="canvas-header"><div><div className="eyebrow">DESIGN WORKSPACE / LIVING ROOM</div><h1>Make space for better ideas.</h1><p>Shape your layout, explore it in 3D, then connect your local AI pipeline.</p></div><div className="view-switch"><button className={tab==="3d"?"active":""} onClick={()=>setTab("3d")}><Move3D size={15}/> 3D view</button><button className={tab==="plan"?"active":""} onClick={()=>setTab("plan")}><LayoutGrid size={15}/> Floor plan</button></div></div>
