@@ -49,3 +49,24 @@ def test_generation_rejects_photo_without_mask(monkeypatch):
     })
     assert response.status_code == 400
     assert "paint a mask" in response.json()["detail"]
+
+
+
+def test_inspatio_status_without_configuration(monkeypatch):
+    monkeypatch.delenv("INSPATIO_WORLD_ROOT", raising=False)
+    monkeypatch.delenv("INSPATIO_WORLD_PYTHON", raising=False)
+    response = client.get("/api/spatial/inspatio/status")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["state"] == "not_configured"
+    assert body["integrationImplemented"] is False
+
+
+def test_inspatio_status_reports_missing_repository(monkeypatch, tmp_path):
+    missing_root = tmp_path / "not-installed"
+    monkeypatch.setenv("INSPATIO_WORLD_ROOT", str(missing_root))
+    response = client.get("/api/spatial/inspatio/status")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["state"] == "repository_missing"
+    assert body["integrationImplemented"] is False
