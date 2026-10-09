@@ -29,6 +29,10 @@ export default function App() {
   const [status,setStatus] = useState("Ready to design");
   const [busy,setBusy] = useState(false);
   const [apiMessage,setApiMessage] = useState("");
+  const [spatialTrajectory,setSpatialTrajectory] = useState<"orbit"|"zoom"|"static">("orbit");
+  const [spatialBusy,setSpatialBusy] = useState(false);
+  const [spatialJob,setSpatialJob] = useState<any>(null);
+  const [spatialVideo,setSpatialVideo] = useState<string|null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const selectedItem = items.find(i=>i.id===selected) ?? items[0];
   const apiBase = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/,"");
@@ -79,6 +83,33 @@ export default function App() {
     } catch(e) { setStatus("Backend connection failed"); setApiMessage(e instanceof Error?e.message:"Could not reach your local backend."); }
     finally { setBusy(false); }
   }
+  async function exploreViewpoints() {
+    if (!apiBase) { setApiMessage("Set VITE_API_BASE_URL and start the RoomStudio API to use InSpatio."); return; }
+    if (!photo) { setApiMessage("Upload a room photo before generating viewpoints."); return; }
+    setSpatialBusy(true); setSpatialVideo(null); setSpatialJob(null); setApiMessage("");
+    try {
+      const response = await fetch(`${apiBase}/api/spatial/inspatio/jobs`, {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({sourceImage:photo,trajectory:spatialTrajectory})
+      });
+      const initial = await response.json();
+      if (!response.ok) throw new Error(typeof initial.detail==="string"?initial.detail:`Could not start InSpatio (HTTP ${response.status}).`);
+      setSpatialJob(initial);
+      let current = initial;
+      while (current.state==="queued" || current.state==="running") {
+        await new Promise(resolve=>window.setTimeout(resolve,2500));
+        const statusResponse = await fetch(`${apiBase}/api/spatial/inspatio/jobs/${initial.jobId}`);
+        current = await statusResponse.json();
+        if (!statusResponse.ok) throw new Error(current.detail || "Could not read InSpatio job status.");
+        setSpatialJob(current);
+      }
+      if (current.state!=="completed") throw new Error(current.error || "InSpatio generation failed. Check the backend logs.");
+      setSpatialVideo(`${apiBase}${current.resultUrl}`);
+      setApiMessage(`Viewpoint video completed in ${current.elapsedSeconds ?? "?"} seconds.`);
+    } catch(e) {
+      setApiMessage(e instanceof Error?e.message:"Could not reach the InSpatio worker.");
+    } finally { setSpatialBusy(false); }
+  }
   function downloadPlan() {
     const payload = {version:1,room:{width:roomWidth,depth:roomDepth,height:2.6,type:roomType,style},items:validItems,prompt};
     const url = URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:"application/json"}));
@@ -117,6 +148,15 @@ export default function App() {
           <ImageMaskEditor imageDataUrl={photo} onMaskChange={handleMaskChange}/>
           <div className="mask-status">{maskImage?"Edit mask ready":"Paint over the target furniture to create a mask"}</div>
         </div>}
+        <div className="panel-card" style={{marginTop:14}}>
+          <div className="panel-heading"><div><span className="eyebrow">SPATIAL EXPLORATION</span><h2>Explore room viewpoints</h2></div><Camera size={17}/></div>
+          <p className="privacy-note">Uses your uploaded room photo and the isolated InSpatio worker. Results are exploratory, not a metrically accurate 3D reconstruction.</p>
+          <label className="field-label" htmlFor="inspatio-trajectory">Camera preset</label>
+          <div className="select-wrap"><select id="inspatio-trajectory" value={spatialTrajectory} onChange={e=>setSpatialTrajectory(e.target.value as "orbit"|"zoom"|"static")}><option value="orbit">Orbit preview</option><option value="zoom">Zoom preview</option><option value="static">Static preview</option></select><ChevronDown size={15}/></div>
+          <button className="generate-btn" onClick={exploreViewpoints} disabled={spatialBusy || !photo}><Camera size={16}/>{spatialBusy?"Generating viewpoints…":"Explore viewpoints"}<span className="local-pill">EXPERIMENTAL</span></button>
+          {spatialJob&&<div className="notice">Job {spatialJob.jobId}: {spatialJob.state}{spatialJob.elapsedSeconds!=null?` · ${spatialJob.elapsedSeconds}s`:""}{spatialJob.logTail? <details><summary>Inference log</summary><pre style={{whiteSpace:"pre-wrap",maxHeight:180,overflow:"auto"}}>{spatialJob.logTail}</pre></details>:null}</div>}
+          {spatialVideo&&<div style={{marginTop:12}}><video controls playsInline src={spatialVideo} style={{width:"100%",borderRadius:10}}/><a href={spatialVideo} target="_blank" rel="noreferrer">Open video in a new tab</a></div>}
+        </div>
         <button className="generate-btn" onClick={generate} disabled={busy}><WandSparkles size={17}/>{busy?"Generating…":photo?"Replace marked furniture":"Generate design"}<span className="local-pill">LOCAL</span></button>
         <p className="privacy-note"><Check size={13}/> Images are generated by your local SwarmUI instance when connected.</p>
         {apiMessage&&<div className="notice">{apiMessage}</div>}
