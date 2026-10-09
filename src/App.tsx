@@ -1,0 +1,138 @@
+import { useMemo, useRef, useState } from "react";
+import { Box, Camera, Check, ChevronDown, Download, ImagePlus, Layers3, LayoutGrid, Move3D, Plus, RefreshCw, Ruler, Sparkles, Upload, WandSparkles, X } from "lucide-react";
+import ThreeRoom, { Item } from "./ThreeRoom";
+
+const initialItems: Item[] = [
+  {id:"sofa",name:"Sofa",x:1.0,z:0.7,w:2.2,d:.85,color:"#8f9b8a"},
+  {id:"table",name:"Coffee table",x:1.55,z:1.8,w:1.1,d:.58,color:"#a98767"},
+  {id:"chair",name:"Accent chair",x:4.0,z:1.0,w:.8,d:.8,color:"#c18d6b"},
+  {id:"rug",name:"Rug",x:1.1,z:1.0,w:2.7,d:1.9,color:"#cfc4b3"},
+  {id:"plant",name:"Plant",x:4.75,z:3.3,w:.45,d:.45,color:"#65785c"}
+];
+const styles = ["Scandinavian","Japandi","Modern","Industrial","Mid-century","Minimalist","Warm contemporary"];
+const colors = ["#8f9b8a","#c18d6b","#a98767","#cfc4b3","#667b91","#b6a5c7"];
+
+export default function App() {
+  const [tab,setTab] = useState<"3d"|"plan">("3d");
+  const [items,setItems] = useState<Item[]>(initialItems);
+  const [selected,setSelected] = useState("sofa");
+  const [style,setStyle] = useState("Scandinavian");
+  const [roomType,setRoomType] = useState("Living room");
+  const [prompt,setPrompt] = useState("A calm Scandinavian living room with natural oak, linen textures, warm lighting and uncluttered surfaces.");
+  const [roomWidth,setRoomWidth] = useState(5);
+  const [roomDepth,setRoomDepth] = useState(4);
+  const [photo,setPhoto] = useState<string|null>(null);
+  const [result,setResult] = useState<string|null>(null);
+  const [status,setStatus] = useState("Ready to design");
+  const [busy,setBusy] = useState(false);
+  const [apiMessage,setApiMessage] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
+  const selectedItem = items.find(i=>i.id===selected) ?? items[0];
+  const apiBase = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/,"");
+  const validItems = useMemo(()=>items.map(i=>({...i,x:Math.max(0,Math.min(roomWidth-i.w,i.x)),z:Math.max(0,Math.min(roomDepth-i.d,i.z))})),[items,roomWidth,roomDepth]);
+
+  function updateItem(id:string, patch:Partial<Item>) {
+    setItems(prev=>prev.map(i=>i.id===id?{...i,...patch}:i));
+  }
+  function addItem(name:string) {
+    const id = `${name.toLowerCase().replace(/\W+/g,"-")}-${Date.now()}`;
+    const w = name==="Bed"?2: name==="Wardrobe"?1.2: name==="Desk"?1.2:.7;
+    const d = name === "Bed" ? 1.7 : name === "Wardrobe" ? 0.6 : 0.7;
+    const item:Item={id,name,x:.25,z:.25,w:Math.min(w,roomWidth-.2),d:Math.min(d,roomDepth-.2),color:colors[items.length%colors.length]};
+    setItems(prev=>[...prev,item]); setSelected(id);
+  }
+  function upload(file?:File) {
+    if (!file) return;
+    if (!file.type.startsWith("image/") && file.type!=="application/pdf") { setApiMessage("Please choose an image or PDF floor plan."); return; }
+    if (file.type==="application/pdf") { setApiMessage("PDF upload is reserved for the floor-plan parser integration. For this prototype, upload a PNG or JPG."); return; }
+    const reader = new FileReader(); reader.onload=()=>setPhoto(String(reader.result)); reader.readAsDataURL(file);
+    setApiMessage("");
+  }
+  async function generate() {
+    if (!apiBase) {
+      setStatus("Demo mode");
+      setApiMessage("No local AI backend configured. The room editor and 3D scene work now; set VITE_API_BASE_URL and implement POST /api/design/generate to connect your GPU pipeline.");
+      setResult(null); return;
+    }
+    setBusy(true); setStatus("Sending design request…"); setApiMessage("");
+    try {
+      const response = await fetch(`${apiBase}/api/design/generate`, {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({prompt,style,roomType,dimensions:{width:roomWidth,depth:roomDepth},items:validItems,sourceImage:photo})
+      });
+      if (!response.ok) throw new Error(`Backend returned ${response.status}`);
+      const data = await response.json();
+      if (data.imageUrl) setResult(data.imageUrl);
+      else if (data.imageDataUrl) setResult(data.imageDataUrl);
+      else throw new Error("Response needs imageUrl or imageDataUrl.");
+      setStatus("Design generated"); setApiMessage(data.message || "Generation completed.");
+    } catch(e) { setStatus("Backend connection failed"); setApiMessage(e instanceof Error?e.message:"Could not reach your local backend."); }
+    finally { setBusy(false); }
+  }
+  function downloadPlan() {
+    const payload = {version:1,room:{width:roomWidth,depth:roomDepth,height:2.6,type:roomType,style},items:validItems,prompt};
+    const url = URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:"application/json"}));
+    const a=document.createElement("a"); a.href=url; a.download="room-design.json"; a.click(); URL.revokeObjectURL(url);
+  }
+
+  return <main className="app-shell">
+    <header className="topbar">
+      <a className="brand" href="#"><span className="brand-mark"><Layers3 size={19}/></span><span>room<span className="brand-light">lab</span></span><span className="beta">LOCAL GPU</span></a>
+      <div className="top-middle"><span className="status-dot"/>{status}</div>
+      <div className="top-actions"><button className="icon-btn" title="Export layout" onClick={downloadPlan}><Download size={17}/></button><button className="avatar">RL</button></div>
+    </header>
+    <div className="workspace">
+      <aside className="sidebar">
+        <div className="section-label">YOUR PROJECT</div>
+        <div className="project-card"><div className="project-thumb"><Box size={24}/></div><div><strong>Living room concept</strong><small>Draft · Updated just now</small></div><ChevronDown size={15}/></div>
+        <div className="section-label controls-label">DESIGN INPUTS</div>
+        <label className="field-label">Room type</label>
+        <div className="select-wrap"><select value={roomType} onChange={e=>setRoomType(e.target.value)}>{["Living room","Bedroom","Dining room","Home office","Kitchen","Children's room"].map(x=><option key={x}>{x}</option>)}</select><ChevronDown size={15}/></div>
+        <div className="dimensions-row">
+          <label><span>Width (m)</span><input type="number" min=".8" max="15" step=".1" value={roomWidth} onChange={e=>setRoomWidth(Math.max(.8,Number(e.target.value)||.8))}/></label>
+          <label><span>Depth (m)</span><input type="number" min=".8" max="15" step=".1" value={roomDepth} onChange={e=>setRoomDepth(Math.max(.8,Number(e.target.value)||.8))}/></label>
+        </div>
+        <label className="field-label">Design style</label>
+        <div className="select-wrap"><select value={style} onChange={e=>setStyle(e.target.value)}>{styles.map(x=><option key={x}>{x}</option>)}</select><ChevronDown size={15}/></div>
+        <label className="field-label">Design brief</label>
+        <textarea className="prompt" rows={4} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe your ideal room..."/>
+        <div className="upload-box" onClick={()=>fileInput.current?.click()} role="button" tabIndex={0} onKeyDown={e=>e.key==="Enter"&&fileInput.current?.click()}>
+          {photo?<img src={photo} alt="Uploaded room reference"/>:<><span className="upload-icon"><ImagePlus size={19}/></span><strong>Upload room photo</strong><small>JPG or PNG · optional reference</small></>}
+          <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,application/pdf" hidden onChange={e=>upload(e.target.files?.[0])}/>
+          {photo&&<button className="remove-photo" onClick={e=>{e.stopPropagation();setPhoto(null)}}><X size={14}/></button>}
+        </div>
+        <button className="generate-btn" onClick={generate} disabled={busy}><WandSparkles size={17}/>{busy?"Generating…":"Generate design"}<span className="local-pill">LOCAL</span></button>
+        <p className="privacy-note"><Check size={13}/> Your GPU runs the generation locally when connected.</p>
+        {apiMessage&&<div className="notice">{apiMessage}</div>}
+        <div className="sidebar-bottom"><span className="gpu-indicator"/><div><strong>GPU pipeline</strong><small>{apiBase?"Configured endpoint":"Not connected · demo mode"}</small></div><button className="tiny-icon" title="Connection details" onClick={()=>setApiMessage("Set VITE_API_BASE_URL in .env.local to your secured backend. The frontend expects POST /api/design/generate.")}>ⓘ</button></div>
+      </aside>
+      <section className="main-panel">
+        <div className="canvas-header"><div><div className="eyebrow">DESIGN WORKSPACE / LIVING ROOM</div><h1>Make space for better ideas.</h1><p>Shape your layout, explore it in 3D, then connect your local AI pipeline.</p></div><div className="view-switch"><button className={tab==="3d"?"active":""} onClick={()=>setTab("3d")}><Move3D size={15}/> 3D view</button><button className={tab==="plan"?"active":""} onClick={()=>setTab("plan")}><LayoutGrid size={15}/> Floor plan</button></div></div>
+        <div className="canvas-card">
+          {tab==="3d"?<ThreeRoom items={validItems} width={roomWidth} depth={roomDepth}/>:<FloorPlan items={validItems} width={roomWidth} depth={roomDepth} selected={selected} onSelect={setSelected} onMove={updateItem}/>}
+          <div className="canvas-badge"><span className="live-dot"/>{tab==="3d"?"INTERACTIVE 3D SCENE":"EDITABLE FLOOR PLAN"}</div>
+          <div className="canvas-toolbar"><button onClick={()=>{setRoomWidth(5);setRoomDepth(4)}} title="Reset room dimensions"><RefreshCw size={15}/></button><span className="toolbar-divider"/><button onClick={downloadPlan} title="Export layout"><Download size={15}/></button></div>
+          {result&&<div className="generated-result"><img src={result} alt="AI generated room"/><button onClick={()=>setResult(null)}><X size={14}/></button><span>AI GENERATED RESULT</span></div>}
+        </div>
+        <div className="bottom-grid">
+          <div className="panel-card furniture-panel"><div className="panel-heading"><div><span className="eyebrow">SCENE OBJECTS</span><h2>Furniture & decor</h2></div><span className="count">{items.length} items</span></div><div className="object-list">{items.map(item=><button key={item.id} className={`object-row ${selected===item.id?"selected":""}`} onClick={()=>setSelected(item.id)}><span className="object-swatch" style={{background:item.color}}/><span>{item.name}</span><span className="object-size">{item.w.toFixed(1)} × {item.d.toFixed(1)}m</span></button>)}</div><div className="add-row"><button onClick={()=>addItem("Chair")}><Plus size={14}/> Chair</button><button onClick={()=>addItem("Desk")}><Plus size={14}/> Desk</button><button onClick={()=>addItem("Bed")}><Plus size={14}/> Bed</button><button onClick={()=>addItem("Wardrobe")}><Plus size={14}/> Storage</button></div></div>
+          <div className="panel-card properties-panel"><div className="panel-heading"><div><span className="eyebrow">OBJECT PROPERTIES</span><h2>{selectedItem?.name||"Select an object"}</h2></div><span className="property-icon"><Ruler size={16}/></span></div>{selectedItem?<><div className="property-grid"><label><span>Width (m)</span><input type="number" min=".2" step=".1" value={selectedItem.w} onChange={e=>updateItem(selectedItem.id,{w:Math.max(.2,Math.min(roomWidth,Number(e.target.value)||.2))})}/></label><label><span>Depth (m)</span><input type="number" min=".2" step=".1" value={selectedItem.d} onChange={e=>updateItem(selectedItem.id,{d:Math.max(.2,Math.min(roomDepth,Number(e.target.value)||.2))})}/></label><label><span>X position (m)</span><input type="number" min="0" step=".1" value={selectedItem.x} onChange={e=>updateItem(selectedItem.id,{x:Math.max(0,Number(e.target.value)||0)})}/></label><label><span>Z position (m)</span><input type="number" min="0" step=".1" value={selectedItem.z} onChange={e=>updateItem(selectedItem.id,{z:Math.max(0,Number(e.target.value)||0)})}/></label></div><div className="color-row"><span>Material tone</span><div>{colors.map(c=><button key={c} aria-label={`Set color ${c}`} className={`color-chip ${selectedItem.color===c?"chosen":""}`} style={{background:c}} onClick={()=>updateItem(selectedItem.id,{color:c})}/>)}</div></div><button className="remove-item" onClick={()=>{setItems(prev=>prev.filter(i=>i.id!==selectedItem.id));setSelected(items.find(i=>i.id!==selectedItem.id)?.id||"")}}><X size={14}/> Remove object</button></>:<p>Select an object from the list.</p>}</div>
+        </div>
+        <footer className="footer-note"><Sparkles size={14}/> Prototype workspace · Layout editing is live. AI generation requires a connected local backend.</footer>
+      </section>
+    </div>
+  </main>;
+}
+
+function FloorPlan({items,width,depth,selected,onSelect,onMove}:{items:Item[];width:number;depth:number;selected:string;onSelect:(id:string)=>void;onMove:(id:string,p:Partial<Item>)=>void}) {
+  const [drag,setDrag]=useState<{id:string;startX:number;startY:number;itemX:number;itemZ:number}|null>(null);
+  const scale=Math.min(700/width,430/depth);
+  const pad=65, w=width*scale, h=depth*scale;
+  return <div className="plan-wrap"><svg viewBox={`0 0 ${w+pad*2} ${h+pad*2}`} className="plan-svg" onPointerMove={e=>{if(!drag)return;const rect=e.currentTarget.getBoundingClientRect();const dx=(e.clientX-drag.startX)/rect.width*(w+pad*2)/scale;const dz=(e.clientY-drag.startY)/rect.height*(h+pad*2)/scale;onMove(drag.id,{x:Math.max(0,Math.min(width-(items.find(i=>i.id===drag.id)?.w||.1),drag.itemX+dx)),z:Math.max(0,Math.min(depth-(items.find(i=>i.id===drag.id)?.d||.1),drag.itemZ+dz))})}} onPointerUp={()=>setDrag(null)} onPointerLeave={()=>setDrag(null)}>
+    <defs><pattern id="plan-grid" width={scale/2} height={scale/2} patternUnits="userSpaceOnUse"><path d={`M ${scale/2} 0 L 0 0 0 ${scale/2}`} fill="none" stroke="#e6e1d7" strokeWidth=".6"/></pattern></defs>
+    <rect x={pad} y={pad} width={w} height={h} fill="url(#plan-grid)" stroke="#4c514a" strokeWidth="5"/>
+    <text x={pad+w/2} y={pad-28} textAnchor="middle" fontSize="12" fill="#77786f">{width.toFixed(1)} m</text>
+    <text x={pad-28} y={pad+h/2} textAnchor="middle" fontSize="12" fill="#77786f" transform={`rotate(-90 ${pad-28} ${pad+h/2})`}>{depth.toFixed(1)} m</text>
+    {items.map(item=><g key={item.id} transform={`translate(${pad+item.x*scale},${pad+item.z*scale})`} onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);onSelect(item.id);setDrag({id:item.id,startX:e.clientX,startY:e.clientY,itemX:item.x,itemZ:item.z})}} style={{cursor:"grab"}}><rect width={item.w*scale} height={item.d*scale} rx="7" fill={item.color} fillOpacity=".88" stroke={selected===item.id?"#35483a":"#fff"} strokeWidth={selected===item.id?3:1.5}/><text x={item.w*scale/2} y={item.d*scale/2+4} textAnchor="middle" fontSize={Math.min(12,Math.max(8,item.w*scale/8))} fill="#fff" fontWeight="600" pointerEvents="none">{item.name}</text>{selected===item.id&&<rect x="-3" y="-3" width={item.w*scale+6} height={item.d*scale+6} rx="8" fill="none" stroke="#35483a" strokeDasharray="4 4" strokeWidth="1.5" pointerEvents="none"/>}</g>)}
+  </svg><div className="plan-instructions"><Move3D size={14}/> Select and drag furniture to move it. Set exact coordinates in Object Properties.</div></div>;
+}
