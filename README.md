@@ -1,105 +1,100 @@
-# AI Room Studio
+# RoomStudio
 
-A local-first AI interior design and 3D room-planning workbench. The Vercel-hosted frontend is optional; image generation, vision models, dataset indexing, and the orchestration API are intended to run on the user's own PC/GPU.
+A local-first AI interior design and 3D room planning workspace. The frontend runs in a browser, while the API and AI inference run on your own PC. Vercel can host the static frontend, but it does not host your local GPU process.
 
-## Features in this starter
-- React + TypeScript + Vite frontend.
-- Interactive Three.js room preview.
-- Editable 2D floor plan with draggable furniture.
-- Furniture properties, room dimensions, and JSON export.
-- Local model inventory and setup scripts that check existing installs/caches before downloading.
-- External dataset path configuration. Large/private local datasets are never copied into Git.
-- Optional Hugging Face dataset download by explicit dataset ID.
-- Model downloads are opt-in and gated models are not silently downloaded.
+## Requirements
 
-## Quick start (Windows)
-1. Install Git, Node.js 20+, and Python 3.11+.
-2. Extract this project and open PowerShell in its root.
-3. Run:
+- Windows 10/11, macOS, or Linux
+- Node.js 20+
+- Python 3.11+
+- Git
+- A WebGL-capable browser for the 3D view
+- Optional: ComfyUI for local image generation
 
-   ```powershell
-   Set-ExecutionPolicy -Scope Process Bypass
-   .\scripts\setup.ps1
-   ```
+## Windows setup
 
-4. Edit `.env.local` to point at your local dataset and API.
-5. Start the frontend with `npm run dev`.
+Open PowerShell in the repository directory:
 
-`setup.ps1` checks tools, creates a Python virtual environment, installs backend dependencies, scans configured model directories and Hugging Face caches, and installs frontend dependencies. It does not automatically download multi-gigabyte model weights unless you explicitly request it.
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\scripts\setup.ps1
+```
 
-## Quick start (Linux/macOS)
+The setup creates a virtual environment, installs backend and frontend dependencies, scans for existing model files/packages, and creates `.env.local` if missing. It does not download huge model weights without an explicit request.
+
+Configure your existing dataset in `.env.local`:
+
+```env
+INTERIOR_DATASET_ROOT=D:/your/path/to/interior-dataset
+VITE_API_BASE_URL=http://127.0.0.1:8000
+```
+
+Start both services:
+
+```powershell
+.\scripts\run.ps1
+```
+
+Or start them manually in two terminals:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.app:app --reload --host 127.0.0.1 --port 8000
+npm run dev
+```
+
+Open http://localhost:5173. API health is at http://127.0.0.1:8000/health and interactive API documentation is at http://127.0.0.1:8000/docs.
+
+## Linux/macOS
+
 ```bash
-python3 -m venv .venv
+python3.11 -m venv .venv
 source .venv/bin/activate
-pip install -r backend/requirements.txt
-python scripts/model_manager.py inventory
+python -m pip install -r backend/requirements.txt
+cp .env.example .env.local
 npm install
 npm run dev
 ```
 
-## Local dataset integration
+Run the API in a second terminal after activating the environment:
 
-Your dataset remains on your PC. Copy `.env.example` to `.env.local` and set an absolute path:
-
-```env
-INTERIOR_DATASET_ROOT=D:/datasets/interior-design
+```bash
+python -m uvicorn backend.app:app --reload --host 127.0.0.1 --port 8000
 ```
 
-The expected categories can match the existing project layout:
-```
-dataset/
-├── bathroom/
-├── bedroom/
-├── childrens_room/
-├── dining_room/
-├── hallway_entrance/
-├── home_office/
-├── kitchen/
-├── living_room/
-├── mixed/
-└── other_interior/
-```
+## What works now
 
-The app/backend can scan images in this directory without copying them into the repository. Dataset images, model weights, caches, and generated outputs are excluded by `.gitignore`. Keep a separate `dataset-manifest.json` containing paths, sizes, hashes, labels, and licensing metadata if reproducible indexing is needed. Do not commit personal/private images or images whose license does not permit redistribution.
+- Editable room dimensions and furniture properties
+- Interactive Three.js 3D scene and orbit controls
+- Draggable 2D floor plan
+- Add/remove furniture, adjust colors and positions
+- Export the room layout as JSON
+- Backend health and local dataset inventory endpoints
+- Optional ComfyUI API workflow integration for image generation
+- CI checks for frontend build and backend tests
 
-## Model installation policy
+The room is currently assembled from simple geometry. Realistic furniture models, accurate floor-plan parsing, and production-grade placement constraints are follow-up features.
 
-The manager detects:
-- paths supplied in environment variables;
-- common local model folders;
-- Hugging Face Hub cache snapshots;
-- installed Python packages and versions.
+## Connect local AI image generation
 
-It does not assume that a file with a familiar name is compatible. For each model, review the inventory and validate its model/config/checkpoint pairing. Downloads are explicit because some model repositories require accepting a license or authenticating with Hugging Face.
+The API supports a ComfyUI workflow. Follow [workflows/README.md](workflows/README.md) to export a workflow in API format and configure the prompt node ID. Until a workflow is configured, the UI still works as a 3D editor and the generate action returns an actionable configuration message.
 
-```powershell
-python scripts/model_manager.py inventory
-python scripts/model_manager.py install --model grounding-dino-tiny
-python scripts/model_manager.py install --model sam2.1-hiera-small
-# Only if you deliberately want a new copy despite a detected candidate:
-python scripts/model_manager.py install --model sam2.1-hiera-small --force-download
-```
+Settings in `.env.local`:
+- `COMFYUI_URL=http://127.0.0.1:8188`
+- `COMFYUI_WORKFLOW_PATH=workflows/comfyui_api_workflow.json`
+- `COMFYUI_PROMPT_NODE_ID=<node id>`
+- `COMFYUI_IMAGE_NODE_ID=<optional image-loader node id>`
+- `COMFYUI_TIMEOUT_SECONDS=240`
 
-Use `python scripts/model_manager.py install --help` for supported models. To enable gated FLUX downloads, first accept the model's terms on Hugging Face and log in with `hf auth login`, then use the explicit model identifier documented by its repository. Never store tokens in `.env.local` committed to Git.
+Test the connection with `GET /api/status`. This does not download or install ComfyUI itself. Your installed ComfyUI, checkpoints, custom nodes, and workflow are reused.
 
-## Dataset downloads
+## Model and dataset policy
 
-The project does not download a huge image dataset by default. A training dataset is not required to run pretrained inference, and public datasets have different licenses, terms, and download sizes.
+Run `python scripts/model_manager.py inventory` before downloading weights. A detected file is only a candidate until its config/checkpoint pairing passes a smoke test. Download models explicitly and follow their licenses. Your dataset stays at its configured local path and is never committed. Public dataset downloads are opt-in because licensing, disk size, and intended use differ.
 
-You can download a Hugging Face dataset explicitly:
-```powershell
-python scripts/dataset_manager.py --dataset-id <owner/dataset-name> --output data/external
-```
-The script records the dataset ID and local location. Review the dataset card/license before using it. To reuse your existing PC dataset, set `INTERIOR_DATASET_ROOT`; no download is needed.
+## Vercel deployment
 
-## Backend
-The initial API is a FastAPI scaffold. It provides `/health` and `/api/dataset/status`. Image generation adapter integration is intentionally separate from the frontend, so ComfyUI/SwarmUI workflows can be changed without rewriting the UI.
+Deploy the Vite project as a static frontend with build command `npm run build` and output directory `dist`. Set `VITE_API_BASE_URL` to a secure HTTPS endpoint that can reach your local API. A deployed site cannot use its own visitor's `localhost` to reach your PC. Use a private VPN or authenticated tunnel, and never expose an unauthenticated ComfyUI or SwarmUI API directly to the public internet.
 
-## Vercel + local GPU
-Deploy only the frontend to Vercel. Configure `VITE_API_BASE_URL` to a secure HTTPS API endpoint reachable from the browser. Do not point a public Vercel deployment at `localhost`; that refers to the visitor's device. Do not expose unauthenticated ComfyUI or SwarmUI ports directly to the internet. Put an authenticated API/proxy and job queue in front of the local model services.
+## Security and Git hygiene
 
-## Data and model licensing
-- Follow each checkpoint's model card and license.
-- Follow each dataset's license, privacy requirements, and redistribution rules.
-- Keep all secrets, user photos, model weights, generated results, and local dataset files out of Git.
-- Review licenses before using assets or outputs commercially.
+Do not commit `.env.local`, user images, dataset contents, model weights, generated output, or the machine-specific ComfyUI workflow. Review model and dataset licenses before research or commercial use.
