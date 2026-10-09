@@ -93,11 +93,32 @@ The backend calls SwarmUI's native `/API/GetNewSession` and `/API/GenerateText2I
 **Limitations:** mask-based inpainting is not pixel-perfect. The current implementation uses manual masking; Grounding DINO/SAM2 automatic furniture segmentation, confidence checks, iterative mask refinement, and measurable preservation tests are follow-up work. The local dataset is inventoried, not used for training automatically.
 
 
-## Optional spatial-view model evaluation
+## Optional spatial-view exploration with InSpatio
 
-RoomStudio has an experimental InSpatio readiness endpoint at `GET /api/spatial/inspatio/status`. It checks the local repository, expected source/config files, checkpoint directories, and the separately configured inference Python path without importing PyTorch or loading model weights. This is **inventory only**, not an inference integration. The endpoint intentionally reports `integrationImplemented: false` until an isolated worker and an end-to-end smoke test are added.
+RoomStudio has an experimental, subprocess-based InSpatio-World 1.5 worker. It keeps InSpatio's Python/CUDA dependencies separate from the FastAPI environment and runs one inference at a time. Upload a room photo in the UI, then use **Explore room viewpoints** to queue a job and preview the returned MP4.
 
-For the research comparison and setup checklist, see [Spatial model integration evaluation](docs/SPATIAL_MODEL_INTEGRATION.md). Do not install InSpatio into RoomStudio's API environment or download checkpoints automatically during app setup.
+Configure these values in `.env.local` (replace all example paths with your actual paths):
+
+```env
+INSPATIO_WORLD_ROOT=D:/AI/inspatio-world-v1.5
+INSPATIO_WORLD_PYTHON=D:/AI/inspatio-env/python.exe
+INSPATIO_SCENE_TEMPLATE=D:/AI/inspatio-world-v1.5/examples/image_example_00
+INSPATIO_OUTPUT_ROOT=
+INSPATIO_QUEUE_SIZE=3
+INSPATIO_TIMEOUT_SECONDS=1800
+```
+
+**Important:** `INSPATIO_SCENE_TEMPLATE` must be a valid prepared single-image scene from the official InSpatio-World 1.5 checkout. The current adapter replaces its `input/view_00.png` with the uploaded image but reuses the template's depth/camera metadata. For meaningful results, prepare a matching scene/depth metadata for each test image or replace the adapter's preparation step with the official depth-estimation preparation workflow. The example path above is a wiring placeholder, not a claim that arbitrary photos are already prepared correctly.
+
+Endpoints:
+- `GET /api/spatial/inspatio/status`: worker configuration and queue status.
+- `POST /api/spatial/inspatio/jobs`: queue a job with `sourceImage` (base64 image data URL) and `trajectory` (`orbit`, `zoom`, or `static`).
+- `GET /api/spatial/inspatio/jobs/{job_id}`: inspect state, elapsed time, errors, and log tail.
+- `GET /api/spatial/inspatio/jobs/{job_id}/result`: stream the completed MP4.
+
+Jobs are held in memory, so restarting FastAPI clears job status. Input and output artifacts are written under the ignored `outputs/inspatio/` directory by default. Do not expose the local API publicly without authentication. The first UI exposes preset labels only; upstream's example scene uses its configured camera trajectory, so actual orbit/zoom trajectory generation is a follow-up task.
+
+Keep the current SwarmUI image-generation and furniture-replacement routes independent of InSpatio. For model setup and license details, see [Spatial model integration evaluation](docs/SPATIAL_MODEL_INTEGRATION.md).
 
 ## Dataset layout
 
