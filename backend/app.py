@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import base64
-import json
 import os
-import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from dotenv import load_dotenv
@@ -17,11 +16,14 @@ ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env.local")
 load_dotenv(ROOT / ".env")
 
-app = FastAPI(title="RoomStudio Local API", version="0.2.0")
+app = FastAPI(title="RoomStudio Local API", version="0.3.0")
 origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if x.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False, allow_methods=["GET", "POST"], allow_headers=["Content-Type", "Authorization"])
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
+DEFAULT_SWARMUI_URL = "http://127.0.0.1:7801"
+DEFAULT_MODEL = "OfficialStableDiffusion/sd_xl_base_1.0"
+
 
 class RoomItem(BaseModel):
     id: str
@@ -32,34 +34,187 @@ class RoomItem(BaseModel):
     d: float = Field(gt=0, le=20)
     color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
 
+
 class DesignRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=4000)
     style: str = Field(default="Scandinavian", max_length=100)
     roomType: str = Field(default="Living room", max_length=100)
-    dimensions: dict[str, float]
+    dimensions: dict[str, float] = Field(default_factory=dict)
     items: list[RoomItem] = Field(default_factory=list, max_length=100)
     sourceImage: str | None = None
+    maskImage: str | None = None
+    targetFurniture: str = Field(default="furniture", max_length=120)
 
-def workflow_path() -> Path:
-    configured = os.getenv("COMFYUI_WORKFLOW_PATH", "workflows/comfyui_api_workflow.json")
-    path = Path(configured).expanduser()
-    return path if path.is_absolute() else ROOT / path
+
+def swarmui_url() -> str:
+    return os.getenv("SWARMUI_URL", DEFAULT_SWARMUI_URL).rstrip("/")
+
+
+def dataset_info() -> dict[str, Any]:
+    raw = os.getenv("INTERIOR_DATASET_ROOT", "").strip()
+    if not raw:
+        return {"datasetConfigured": False, "datasetExists": False}
+    root = Path(raw).expanduser()
+    return {
+        "datasetConfigured": True,
+        "datasetExists": root.is_dir(),
+        "datasetPath": str(root),
+    }
+
+
+def _data_url(value: str, field_name: str) -> str:
+    if not value.startswith("data:image/") or "," not in value:
+        raise HTTPException(status_code=400, detail=f"{field_name} must be an image data URL.")
+    try:
+        header, encoded = value.split(",", 1)
+        base64.b64decode(encoded, validate=True)
+    except (ValueError, base64.binascii.Error) as exc:
+        raise HTTPException(status_code=400, detail=f"{field_name} is not valid base64 image data.") from exc
+    if ";base64" not in header:
+        raise HTTPException(status_code=400, detail=f"{field_name} must use base64 encoding.")
+    return value
+
+
+def _session_cookie() -> dict[str, str]:
+    token = os.getenv("SWARMUI_TOKEN", "").strip()
+    return {"swarm_token": token} if token else {}
+
+
+async def _generate_with_swarmui(request: DesignRequest) -> dict[str, Any]:
+    base = swarmui_url()
+    timeout_seconds = max(30, min(int(os.getenv("SWARMUI_TIMEOUT_SECONDS", "600")), 1800))
+    model = os.getenv("SWARMUI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    prompt = (
+        f"{request.prompt}\nRoom type: {request.roomType}. Style: {request.style}. "
+        f"Room dimensions: {request.dimensions}."
+    )
+    payload: dict[str, Any] = {
+        "images": 1,
+        "prompt": prompt,
+        "negativeprompt": "blurry, distorted architecture, warped furniture, duplicate furniture, text, watermark",
+        "model": model,
+        "width": 1024,
+        "height": 1024,
+        "steps": 25,
+        "cfgscale": 7.0,
+        "seed": -1,
+    }
+
+    if request.sourceImage:
+        _data_url(request.sourceImage, "sourceImage")
+        if not request.maskImage:
+            raise HTTPException(
+                status_code=400,
+                detail="To preserve the room while replacing furniture, paint a mask over the target furniture first.",
+            )
+        _data_url(request.maskImage, "maskImage")
+        prompt += (
+            f"\nEdit the provided room photograph. Replace only the masked {request.targetFurniture} "
+            "with a visually coherent alternative matching the requested style. Preserve the camera "
+            "view, room architecture, windows, walls, floor, lighting, unmasked furniture and all "
+            "unmasked pixels. Do not redesign the room."
+        )
+        payload.update({
+            "prompt": prompt,
+            "initimage": request.sourceImage,
+            "maskimage": request.maskImage,
+            "initimagecreativity": 0.55,
+            "maskblur": 6,
+            "maskgrow": 4,
+            "initimagerecompositemask": True,
+        })
+    else:
+        layout = [
+            {"name": item.name, "x": item.x, "z": item.z, "width": item.w, "depth": item.d}
+            for item in request.items
+        ]
+        payload["prompt"] += f" Furniture and decor layout: {layout}."
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(30.0, read=timeout_seconds),
+            cookies=_session_cookie(),
+        ) as client:
+            session_response = await client.post(f"{base}/API/GetNewSession", json={})
+            session_response.raise_for_status()
+            session_data = session_response.json()
+            session_id = session_data.get("session_id")
+            if not session_id:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"SwarmUI did not return a session ID: {session_data.get('error', 'unknown response')}",
+                )
+
+            payload["session_id"] = session_id
+            response = await client.post(f"{base}/API/GenerateText2Image", json=payload)
+            response.raise_for_status()
+            generated = response.json()
+            if generated.get("error") or generated.get("error_id"):
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"SwarmUI generation error: {generated.get('error') or generated.get('error_id')}",
+                )
+            images = generated.get("images")
+            if not isinstance(images, list) or not images:
+                raise HTTPException(status_code=502, detail="SwarmUI returned no generated images.")
+
+            image_result = images[0]
+            if isinstance(image_result, dict):
+                image_result = image_result.get("image") or image_result.get("path")
+            if not isinstance(image_result, str):
+                raise HTTPException(status_code=502, detail="SwarmUI returned an unsupported image result.")
+            if image_result.startswith("data:image/"):
+                image_data_url = image_result
+            else:
+                parsed = urlparse(image_result)
+                if parsed.scheme or parsed.netloc or ".." in parsed.path.split("/"):
+                    raise HTTPException(status_code=502, detail="SwarmUI returned an unsafe image path.")
+                image_path = image_result.lstrip("/")
+                if not image_path.startswith("View/"):
+                    raise HTTPException(status_code=502, detail="SwarmUI returned an unexpected image path.")
+                image_response = await client.get(f"{base}/{image_path}")
+                image_response.raise_for_status()
+                mime = image_response.headers.get("content-type", "image/png").split(";", 1)[0]
+                image_data_url = f"data:{mime};base64,{base64.b64encode(image_response.content).decode('ascii')}"
+
+            mode = "furniture-replacement" if request.sourceImage and request.maskImage else "text-to-image"
+            message = (
+                "SwarmUI generated an inpainted result using your furniture mask. Review the result for changes outside the mask."
+                if mode == "furniture-replacement"
+                else "Generated with your local SwarmUI model."
+            )
+            return {"imageDataUrl": image_data_url, "message": message, "mode": mode, "model": model}
+    except HTTPException:
+        raise
+    except httpx.ConnectError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Cannot connect to SwarmUI at {base}. Start SwarmUI and verify SWARMUI_URL.",
+        ) from exc
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"SwarmUI returned HTTP {exc.response.status_code}: {exc.response.text[:500]}",
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"SwarmUI request failed: {exc}") from exc
+
 
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "roomstudio-local-api"}
 
+
 @app.get("/api/status")
 def status() -> dict[str, Any]:
-    workflow = workflow_path()
     return {
         "api": "ok",
-        "datasetConfigured": bool(os.getenv("INTERIOR_DATASET_ROOT", "").strip()),
-        "datasetExists": Path(os.getenv("INTERIOR_DATASET_ROOT", "")).expanduser().is_dir() if os.getenv("INTERIOR_DATASET_ROOT", "").strip() else False,
-        "comfyuiUrl": os.getenv("COMFYUI_URL", "http://127.0.0.1:8188"),
-        "workflowConfigured": workflow.is_file(),
-        "workflowPath": str(workflow),
+        "swarmuiUrl": swarmui_url(),
+        "swarmuiModel": os.getenv("SWARMUI_MODEL", DEFAULT_MODEL),
+        "swarmuiTokenConfigured": bool(os.getenv("SWARMUI_TOKEN", "").strip()),
+        **dataset_info(),
     }
+
 
 @app.get("/api/dataset/status")
 def dataset_status() -> dict[str, Any]:
@@ -81,81 +236,8 @@ def dataset_status() -> dict[str, Any]:
         total = sum(1 for p in root.rglob("*") if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS)
     return {"configured": True, "exists": True, "path": str(root), "image_count": total, "categories": categories}
 
+
 @app.post("/api/design/generate")
 async def generate_design(request: DesignRequest) -> dict[str, Any]:
-    """Run an exported ComfyUI API workflow on the local machine."""
-    path = workflow_path()
-    if not path.is_file():
-        raise HTTPException(
-            status_code=503,
-            detail=f"ComfyUI workflow is not configured. Export a workflow in API format and save it to {path}, then configure COMFYUI_PROMPT_NODE_ID. The editor still works without image generation.",
-        )
-    try:
-        workflow = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=500, detail=f"Could not read ComfyUI workflow: {exc}") from exc
-    if not isinstance(workflow, dict) or not workflow:
-        raise HTTPException(status_code=400, detail="The ComfyUI API workflow must be a non-empty JSON object.")
-
-    prompt_node = os.getenv("COMFYUI_PROMPT_NODE_ID", "").strip()
-    if not prompt_node:
-        raise HTTPException(status_code=503, detail="Set COMFYUI_PROMPT_NODE_ID to the node ID in your ComfyUI API workflow.")
-    node = workflow.get(prompt_node)
-    if not isinstance(node, dict) or not isinstance(node.get("inputs"), dict):
-        raise HTTPException(status_code=400, detail=f"Prompt node {prompt_node!r} is not present in the workflow.")
-    prompt_text = f"{request.prompt}\nRoom type: {request.roomType}. Style: {request.style}. Room dimensions: {request.dimensions}. Furniture layout: {json.dumps([item.model_dump() for item in request.items])}"
-    prompt_input = "text" if "text" in node["inputs"] else "prompt" if "prompt" in node["inputs"] else None
-    if prompt_input is None:
-        raise HTTPException(status_code=400, detail=f"Prompt node {prompt_node} must have a 'text' or 'prompt' input.")
-    node["inputs"][prompt_input] = prompt_text
-
-    base = os.getenv("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
-    timeout_seconds = max(30, min(int(os.getenv("COMFYUI_TIMEOUT_SECONDS", "240")), 1800))
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=timeout_seconds)) as client:
-            if request.sourceImage and request.sourceImage.startswith("data:image/"):
-                image_node_id = os.getenv("COMFYUI_IMAGE_NODE_ID", "").strip()
-                if image_node_id:
-                    image_node = workflow.get(image_node_id)
-                    if not isinstance(image_node, dict) or not isinstance(image_node.get("inputs"), dict) or "image" not in image_node["inputs"]:
-                        raise HTTPException(status_code=400, detail=f"Image node {image_node_id} must have an 'image' input.")
-                    try:
-                        header, encoded = request.sourceImage.split(",", 1)
-                        suffix = ".png" if "png" in header else ".webp" if "webp" in header else ".jpg"
-                        raw_image = base64.b64decode(encoded, validate=True)
-                    except Exception as exc:
-                        raise HTTPException(status_code=400, detail="Uploaded image data URL is invalid.") from exc
-                    upload = await client.post(f"{base}/upload/image", files={"image": (f"room-reference{suffix}", raw_image, header.split(";")[0].replace("data:", ""))}, data={"overwrite": "true"})
-                    upload.raise_for_status()
-                    image_node["inputs"]["image"] = upload.json()["name"]
-            submitted = await client.post(f"{base}/prompt", json={"prompt": workflow})
-            submitted.raise_for_status()
-            prompt_id = submitted.json().get("prompt_id")
-            if not prompt_id:
-                raise HTTPException(status_code=502, detail="ComfyUI did not return a prompt_id.")
-            deadline = time.monotonic() + timeout_seconds
-            history: dict[str, Any] = {}
-            while time.monotonic() < deadline:
-                await __import__("asyncio").sleep(1.0)
-                poll = await client.get(f"{base}/history/{prompt_id}")
-                poll.raise_for_status()
-                payload = poll.json()
-                history = payload.get(prompt_id, {}) if isinstance(payload, dict) else {}
-                outputs = history.get("outputs", {})
-                image_record = next((img for output in outputs.values() for img in output.get("images", [])), None)
-                if image_record:
-                    view = await client.get(f"{base}/view", params={"filename": image_record["filename"], "subfolder": image_record.get("subfolder", ""), "type": image_record.get("type", "output")})
-                    view.raise_for_status()
-                    mime = view.headers.get("content-type", "image/png").split(";")[0]
-                    return {"imageDataUrl": f"data:{mime};base64,{base64.b64encode(view.content).decode('ascii')}", "message": "Generated with the configured local ComfyUI workflow.", "promptId": prompt_id}
-                if history.get("status", {}).get("status_str") == "error":
-                    raise HTTPException(status_code=502, detail="ComfyUI reported a workflow error. Check the ComfyUI console for node-level details.")
-            raise HTTPException(status_code=504, detail=f"ComfyUI generation exceeded {timeout_seconds} seconds. Prompt ID: {prompt_id}")
-    except HTTPException:
-        raise
-    except httpx.ConnectError as exc:
-        raise HTTPException(status_code=503, detail=f"Cannot connect to ComfyUI at {base}. Start ComfyUI and verify COMFYUI_URL.") from exc
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=502, detail=f"ComfyUI returned HTTP {exc.response.status_code}: {exc.response.text[:500]}") from exc
-    except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"ComfyUI request failed: {exc}") from exc
+    """Generate a room image or use a user-painted mask to inpaint selected furniture through SwarmUI."""
+    return await _generate_with_swarmui(request)
