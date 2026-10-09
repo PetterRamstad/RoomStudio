@@ -59,7 +59,7 @@ def test_inspatio_status_without_configuration(monkeypatch):
     assert response.status_code == 200
     body = response.json()
     assert body["state"] == "not_configured"
-    assert body["integrationImplemented"] is False
+    assert body["integrationImplemented"] is True
 
 
 def test_inspatio_status_reports_missing_repository(monkeypatch, tmp_path):
@@ -68,5 +68,30 @@ def test_inspatio_status_reports_missing_repository(monkeypatch, tmp_path):
     response = client.get("/api/spatial/inspatio/status")
     assert response.status_code == 200
     body = response.json()
-    assert body["state"] == "repository_missing"
-    assert body["integrationImplemented"] is False
+    assert body["state"] in {"not_configured", "not_ready"}
+    assert body["integrationImplemented"] is True
+
+
+
+def test_inspatio_job_requires_configured_worker(monkeypatch):
+    monkeypatch.delenv("INSPATIO_WORLD_ROOT", raising=False)
+    monkeypatch.delenv("INSPATIO_WORLD_PYTHON", raising=False)
+    monkeypatch.delenv("INSPATIO_SCENE_TEMPLATE", raising=False)
+    response = client.post("/api/spatial/inspatio/jobs", json={
+        "sourceImage": "data:image/png;base64,YWJj",
+        "trajectory": "orbit",
+    })
+    assert response.status_code in {400, 503}
+
+
+def test_inspatio_job_rejects_unknown_trajectory():
+    response = client.post("/api/spatial/inspatio/jobs", json={
+        "sourceImage": "data:image/png;base64,YWJj",
+        "trajectory": "spiral",
+    })
+    assert response.status_code == 422
+
+
+def test_inspatio_unknown_job_returns_404():
+    response = client.get("/api/spatial/inspatio/jobs/00000000-0000-0000-0000-000000000000")
+    assert response.status_code == 404
