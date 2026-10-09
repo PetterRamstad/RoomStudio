@@ -200,6 +200,73 @@ async def _generate_with_swarmui(request: DesignRequest) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=f"SwarmUI request failed: {exc}") from exc
 
 
+def inspatio_world_status() -> dict[str, Any]:
+    """Report local InSpatio-World files without importing or loading heavy ML packages."""
+    raw_root = os.getenv("INSPATIO_WORLD_ROOT", "").strip()
+    if not raw_root:
+        return {
+            "configured": False,
+            "state": "not_configured",
+            "integrationImplemented": False,
+            "message": "Set INSPATIO_WORLD_ROOT to an isolated InSpatio-World 1.5 checkout to inspect its local readiness.",
+        }
+
+    root = Path(raw_root).expanduser()
+    if not root.is_dir():
+        return {
+            "configured": True,
+            "state": "repository_missing",
+            "integrationImplemented": False,
+            "repositoryRoot": str(root),
+            "message": "INSPATIO_WORLD_ROOT does not point to an existing directory.",
+        }
+
+    required_sources = [
+        root / "run_scene_inference.py",
+        root / "inference.py",
+        root / "configs" / "inference_1.3b.yaml",
+    ]
+    missing_sources = [str(path) for path in required_sources if not path.is_file()]
+    required_weights = [
+        root / "checkpoints" / "InSpatio-World-1.3B" / "InSpatio-World-1.5-1.3B.safetensors",
+        root / "checkpoints" / "Wan2.1-T2V-1.3B",
+        root / "checkpoints" / "depth",
+    ]
+    missing_weights = [
+        str(path) for path in required_weights
+        if not (path.is_file() if path.suffix else path.is_dir())
+    ]
+
+    python_raw = os.getenv("INSPATIO_WORLD_PYTHON", "").strip()
+    python_path = Path(python_raw).expanduser() if python_raw else None
+    python_available = bool(python_path and python_path.is_file())
+
+    if missing_sources:
+        state = "source_incomplete"
+    elif missing_weights:
+        state = "weights_incomplete"
+    elif not python_available:
+        state = "python_not_configured"
+    else:
+        state = "ready_for_smoke_test"
+
+    return {
+        "configured": True,
+        "state": state,
+        "integrationImplemented": False,
+        "repositoryRoot": str(root),
+        "inferencePythonConfigured": bool(python_raw),
+        "inferencePythonExists": python_available,
+        "missingSourceFiles": missing_sources,
+        "missingWeightPaths": missing_weights,
+        "message": (
+            "File checks only. Run an inference smoke test before integrating or exposing this model in the UI."
+            if state == "ready_for_smoke_test"
+            else "InSpatio is not yet ready for a smoke test. See docs/SPATIAL_MODEL_INTEGRATION.md."
+        ),
+    }
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "roomstudio-local-api"}
@@ -235,6 +302,12 @@ def dataset_status() -> dict[str, Any]:
     if not categories:
         total = sum(1 for p in root.rglob("*") if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS)
     return {"configured": True, "exists": True, "path": str(root), "image_count": total, "categories": categories}
+
+
+@app.get("/api/spatial/inspatio/status")
+def spatial_inspatio_status() -> dict[str, Any]:
+    """Inspect an optional isolated InSpatio-World checkout without loading the model."""
+    return inspatio_world_status()
 
 
 @app.post("/api/design/generate")
