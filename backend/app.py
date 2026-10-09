@@ -8,9 +8,11 @@ from urllib.parse import urlparse
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from backend.services.inspatio_worker import worker, TRAJECTORIES
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env.local")
@@ -306,8 +308,48 @@ def dataset_status() -> dict[str, Any]:
 
 @app.get("/api/spatial/inspatio/status")
 def spatial_inspatio_status() -> dict[str, Any]:
-    """Inspect an optional isolated InSpatio-World checkout without loading the model."""
-    return inspatio_world_status()
+    """Return worker configuration and queue status without loading model weights."""
+    return {**worker.status(), "integrationImplemented": True}
+
+
+class InSpatioJobRequest(BaseModel):
+    sourceImage: str = Field(min_length=32, max_length=21_000_000)
+    trajectory: str = Field(default="orbit", pattern=r"^(orbit|zoom|static)$")
+
+
+@app.post("/api/spatial/inspatio/jobs", status_code=202)
+def create_inspatio_job(request: InSpatioJobRequest) -> dict[str, Any]:
+    """Queue a viewpoint exploration job using the separate InSpatio Python environment."""
+    try:
+        job = worker.submit(request.sourceImage, request.trajectory)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OverflowError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return job
+
+
+@app.get("/api/spatial/inspatio/jobs/{job_id}")
+def get_inspatio_job(job_id: str) -> dict[str, Any]:
+    job = worker.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="InSpatio job was not found in this API process.")
+    return job.public()
+
+
+@app.get("/api/spatial/inspatio/jobs/{job_id}/result")
+def get_inspatio_result(job_id: str) -> Response:
+    job = worker.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="InSpatio job was not found in this API process.")
+    path = worker.result_path(job_id)
+    if not path:
+        if job.state in {"queued", "running"}:
+            raise HTTPException(status_code=409, detail="InSpatio job has not completed.")
+        raise HTTPException(status_code=404, detail=job.error or "No result video was produced.")
+    return FileResponse(path, media_type="video/mp4", filename=f"inspatio-{job_id}.mp4")
 
 
 @app.post("/api/design/generate")
