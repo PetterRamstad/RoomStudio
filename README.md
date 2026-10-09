@@ -92,6 +92,13 @@ The backend calls SwarmUI's native `/API/GetNewSession` and `/API/GenerateText2I
 
 **Limitations:** mask-based inpainting is not pixel-perfect. The current implementation uses manual masking; Grounding DINO/SAM2 automatic furniture segmentation, confidence checks, iterative mask refinement, and measurable preservation tests are follow-up work. The local dataset is inventoried, not used for training automatically.
 
+
+## Optional spatial-view model evaluation
+
+RoomStudio has an experimental InSpatio readiness endpoint at `GET /api/spatial/inspatio/status`. It checks the local repository, expected source/config files, checkpoint directories, and the separately configured inference Python path without importing PyTorch or loading model weights. This is **inventory only**, not an inference integration. The endpoint intentionally reports `integrationImplemented: false` until an isolated worker and an end-to-end smoke test are added.
+
+For the research comparison and setup checklist, see [Spatial model integration evaluation](docs/SPATIAL_MODEL_INTEGRATION.md). Do not install InSpatio into RoomStudio's API environment or download checkpoints automatically during app setup.
+
 ## Dataset layout
 
 Set `INTERIOR_DATASET_ROOT` to the parent directory containing the room-category folders (for example `bathroom/`, `bedroom/`, `living_room/`, and `mixed/`). Dataset contents remain local and are never committed to Git.
