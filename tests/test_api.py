@@ -38,13 +38,6 @@ def test_dataset_status_counts_categories(monkeypatch, tmp_path):
     assert response.json()["categories"] == {"bedroom": 1, "living_room": 1}
 
 
-def test_masked_edit_requires_source_and_mask(monkeypatch):
-    from backend.app import DesignRequest
-    import pytest
-    with pytest.raises(ValueError):
-        DesignRequest(prompt="Replace the sofa", sourceImage="data:image/png;base64,AAAA")
-
-
 def test_generation_rejects_photo_without_mask(monkeypatch):
     response = client.post("/api/design/generate", json={
         "prompt": "Replace the sofa with a beige linen sofa",
