@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Box, Camera, Check, ChevronDown, Download, ImagePlus, Layers3, LayoutGrid, Move3D, Plus, RefreshCw, Ruler, Sparkles, Upload, WandSparkles, X } from "lucide-react";
 import ThreeRoom, { Item } from "./ThreeRoom";
 import ImageMaskEditor from "./ImageMaskEditor";
@@ -24,6 +24,7 @@ export default function App() {
   const [roomDepth,setRoomDepth] = useState(4);
   const [photo,setPhoto] = useState<string|null>(null);
   const [maskImage,setMaskImage] = useState<string|null>(null);
+  const handleMaskChange = useCallback((value:string|null)=>setMaskImage(value),[]);
   const [result,setResult] = useState<string|null>(null);
   const [status,setStatus] = useState("Ready to design");
   const [busy,setBusy] = useState(false);
@@ -113,7 +114,7 @@ export default function App() {
         {photo&&<div className="mask-editor-section">
           <label className="field-label">Mark furniture to replace</label>
           <p className="privacy-note">Paint over only the furniture you want to change. White mask pixels are edited; the black area is preserved.</p>
-          <ImageMaskEditor imageDataUrl={photo} onMaskChange={setMaskImage}/>
+          <ImageMaskEditor imageDataUrl={photo} onMaskChange={handleMaskChange}/>
           <div className="mask-status">{maskImage?"Edit mask ready":"Paint over the target furniture to create a mask"}</div>
         </div>}
         <button className="generate-btn" onClick={generate} disabled={busy}><WandSparkles size={17}/>{busy?"Generating…":photo?"Replace marked furniture":"Generate design"}<span className="local-pill">LOCAL</span></button>
