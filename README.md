@@ -9,7 +9,7 @@ A local-first AI interior design and 3D room planning workspace. The frontend ru
 - Python 3.11+
 - Git
 - A WebGL-capable browser for the 3D view
-- Optional: ComfyUI for local image generation
+- SwarmUI installed and running locally (default: `http://127.0.0.1:7801`)
 
 ## Windows setup
 
@@ -20,14 +20,19 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\scripts\setup.ps1
 ```
 
-The setup creates a virtual environment, installs backend and frontend dependencies, scans for existing model files/packages, and creates `.env.local` if missing. It does not download huge model weights without an explicit request.
+The setup creates a virtual environment, installs backend and frontend dependencies, scans for existing model files/packages, and creates `.env.local` if missing. It does not download large model weights without an explicit request.
 
-Configure your existing dataset in `.env.local`:
+Configure your existing dataset and SwarmUI in `.env.local`:
 
 ```env
 INTERIOR_DATASET_ROOT=D:/your/path/to/interior-dataset
 VITE_API_BASE_URL=http://127.0.0.1:8000
+SWARMUI_URL=http://127.0.0.1:7801
+SWARMUI_MODEL=OfficialStableDiffusion/sd_xl_base_1.0
+SWARMUI_TIMEOUT_SECONDS=600
 ```
+
+Use the actual local dataset path on your machine. RoomStudio checks the directory and counts images without copying or uploading the dataset.
 
 Start both services:
 
@@ -42,7 +47,7 @@ Or start them manually in two terminals:
 npm run dev
 ```
 
-Open http://localhost:5173. API health is at http://127.0.0.1:8000/health and interactive API documentation is at http://127.0.0.1:8000/docs.
+Open http://localhost:5173. API health is at http://127.0.0.1:8000/health, connection/dataset status at http://127.0.0.1:8000/api/status and http://127.0.0.1:8000/api/dataset/status, and interactive API documentation at http://127.0.0.1:8000/docs.
 
 ## Linux/macOS
 
@@ -61,7 +66,7 @@ Run the API in a second terminal after activating the environment:
 python -m uvicorn backend.app:app --reload --host 127.0.0.1 --port 8000
 ```
 
-## What works now
+## What works
 
 - Editable room dimensions and furniture properties
 - Interactive Three.js 3D scene and orbit controls
@@ -69,32 +74,36 @@ python -m uvicorn backend.app:app --reload --host 127.0.0.1 --port 8000
 - Add/remove furniture, adjust colors and positions
 - Export the room layout as JSON
 - Backend health and local dataset inventory endpoints
-- Optional ComfyUI API workflow integration for image generation
+- Native SwarmUI API integration for text-to-image generation
+- Manual mask painting on an uploaded room photo and SwarmUI inpainting request for targeted furniture replacement
 - CI checks for frontend build and backend tests
 
-The room is currently assembled from simple geometry. Realistic furniture models, accurate floor-plan parsing, and production-grade placement constraints are follow-up features.
+The room is currently assembled from simple geometry. The 3D objects are not yet linked to furniture pixels in an uploaded photo. Manual mask painting is the current bridge between the room photo and the inpainting request.
 
-## Connect local AI image generation
+## Furniture replacement workflow
 
-The API supports a ComfyUI workflow. Follow [workflows/README.md](workflows/README.md) to export a workflow in API format and configure the prompt node ID. Until a workflow is configured, the UI still works as a 3D editor and the generate action returns an actionable configuration message.
+1. Upload a photo of the real room.
+2. Paint red over the furniture item you want to replace, without painting walls/floor or surrounding furniture.
+3. Describe the replacement in the design brief, e.g. “replace the marked sofa with a compact light beige linen sofa”.
+4. Click **Replace marked furniture**.
+5. Review the result and adjust the mask/prompt if the generated result changes areas outside the target.
 
-Settings in `.env.local`:
-- `COMFYUI_URL=http://127.0.0.1:8188`
-- `COMFYUI_WORKFLOW_PATH=workflows/comfyui_api_workflow.json`
-- `COMFYUI_PROMPT_NODE_ID=<node id>`
-- `COMFYUI_IMAGE_NODE_ID=<optional image-loader node id>`
-- `COMFYUI_TIMEOUT_SECONDS=240`
+The backend calls SwarmUI's native `/API/GetNewSession` and `/API/GenerateText2Image` routes. It passes the source image as `initimage` and the user-painted white-on-black mask as `maskimage`, then fetches the generated image from the returned `View/...` path. No ComfyUI workflow export is required.
 
-Test the connection with `GET /api/status`. This does not download or install ComfyUI itself. Your installed ComfyUI, checkpoints, custom nodes, and workflow are reused.
+**Limitations:** mask-based inpainting is not pixel-perfect. The current implementation uses manual masking; Grounding DINO/SAM2 automatic furniture segmentation, confidence checks, iterative mask refinement, and measurable preservation tests are follow-up work. The local dataset is inventoried, not used for training automatically.
+
+## Dataset layout
+
+Set `INTERIOR_DATASET_ROOT` to the parent directory containing the room-category folders (for example `bathroom/`, `bedroom/`, `living_room/`, and `mixed/`). Dataset contents remain local and are never committed to Git.
 
 ## Model and dataset policy
 
-Run `python scripts/model_manager.py inventory` before downloading weights. A detected file is only a candidate until its config/checkpoint pairing passes a smoke test. Download models explicitly and follow their licenses. Your dataset stays at its configured local path and is never committed. Public dataset downloads are opt-in because licensing, disk size, and intended use differ.
+Run `python scripts/model_manager.py inventory` before downloading weights. A detected file is only a candidate until its config/checkpoint pairing passes a smoke test. Download models explicitly and follow their licenses. The local dataset is not copied or trained on automatically.
 
 ## Vercel deployment
 
-Deploy the Vite project as a static frontend with build command `npm run build` and output directory `dist`. Set `VITE_API_BASE_URL` to a secure HTTPS endpoint that can reach your local API. A deployed site cannot use its own visitor's `localhost` to reach your PC. Use a private VPN or authenticated tunnel, and never expose an unauthenticated ComfyUI or SwarmUI API directly to the public internet.
+Deploy the Vite project as a static frontend with build command `npm run build` and output directory `dist`. A deployed site cannot use its visitor's `localhost` to reach your PC. Set `VITE_API_BASE_URL` to a secure HTTPS endpoint reachable from the browser, and use a private VPN or authenticated tunnel. Never expose an unauthenticated SwarmUI API directly to the public internet.
 
 ## Security and Git hygiene
 
-Do not commit `.env.local`, user images, dataset contents, model weights, generated output, or the machine-specific ComfyUI workflow. Review model and dataset licenses before research or commercial use.
+Do not commit `.env.local`, user images, dataset contents, model weights, or generated output. Keep SwarmUI bound to localhost or behind a secured private network.
