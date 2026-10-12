@@ -170,7 +170,7 @@ def test_worker_persists_mocked_video_result_as_room_asset(tmp_path, monkeypatch
     worker.output_root.mkdir(parents=True)
     worker.jobs = {job_id: job}
     worker._lock = threading.Lock()
-    worker_module._room_store = lambda: store
+    monkeypatch.setattr(worker_module, "_room_store", lambda: store)
     monkeypatch.setenv("INSPATIO_WORLD_ROOT", str(root))
     monkeypatch.setenv("INSPATIO_WORLD_PYTHON", str(python))
     monkeypatch.setenv("INSPATIO_SCENE_TEMPLATE", str(template))
