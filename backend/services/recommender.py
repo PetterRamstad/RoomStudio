@@ -36,7 +36,7 @@ class PreferenceRecommender:
                 vector["materials"][str(tag)] += 1
             vector["categories"][str(chosen["category"])] += 1
         current = self.store.get_preferences(profile_id)
-        profile_version = len(feedback)
+        profile_version = (current or {}).get("version", 0) + 1
         serialized = {key: dict(sorted(counter.items())) for key, counter in vector.items()}
         return self.store.save_preferences(profile_id, serialized, profile_version)
 
@@ -51,6 +51,7 @@ class PreferenceRecommender:
         # intentionally does not silently erase the choice history.
         current = self.store.get_preferences(profile_id)
         version = (current or {}).get("version", 0) + 1
+        self.store.deactivate_feedback(profile_id)
         return self.store.save_preferences(
             profile_id, {"styles": {}, "materials": {}, "categories": {}}, version
         )
