@@ -181,7 +181,11 @@ When `ROOMSTUDIO_API_TOKEN` is empty/unset, auth is disabled for local developme
 
 ### Opt-in local model smoke tests
 
-After starting the local API and configuring your existing model environments, run the relevant check from the RoomStudio Python environment. These scripts do not download or install model weights and can trigger real GPU inference.
+After starting the local API and configuring your existing model environments, run the relevant check from the RoomStudio Python environment. These scripts do not download or install model weights and can trigger real GPU inference. When bearer authentication is enabled, also set the same token in your current PowerShell session before running them:
+
+```powershell
+$env:ROOMSTUDIO_API_TOKEN = "<same private token configured in backend .env.local>"
+```
 
 ```powershell
 # Grounding DINO detection, SAM2 segmentation, and a saved mask for human review
