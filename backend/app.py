@@ -329,13 +329,15 @@ def spatial_inspatio_status() -> dict[str, Any]:
 class InSpatioJobRequest(BaseModel):
     sourceImage: str = Field(min_length=32, max_length=21_000_000)
     trajectory: str = Field(default="orbit", pattern=r"^(orbit|zoom|static)$")
+    roomId: str | None = Field(default=None, max_length=64)
+    roomType: str = Field(default="Living room", max_length=100)
 
 
 @app.post("/api/spatial/inspatio/jobs", status_code=202)
 def create_inspatio_job(request: InSpatioJobRequest) -> dict[str, Any]:
     """Queue a viewpoint exploration job using the separate InSpatio Python environment."""
     try:
-        job = worker.submit(request.sourceImage, request.trajectory)
+        job = worker.submit(request.sourceImage, request.trajectory, request.roomId, request.roomType)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except OverflowError as exc:
