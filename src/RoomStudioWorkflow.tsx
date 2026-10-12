@@ -34,6 +34,15 @@ type WorkflowRun = {
   events: Array<{ tool: string; status: string; evidence?: Record<string, unknown> }>;
 };
 
+type DependencyStatus = {
+  localApi?: { state: string };
+  swarmui?: { state: string; statusCode?: number; message?: string };
+  vision?: { state: string; message?: string };
+  inspatio?: { state: string; ready?: boolean; queueDepth?: number; message?: string };
+  checkedAt?: string;
+  note?: string;
+};
+
 type Props = {
   apiBase: string;
   roomId: string | null;
@@ -95,11 +104,28 @@ export default function RoomStudioWorkflow({
   const [workflow, setWorkflow] = useState<WorkflowRun | null>(null);
   const [persistedResultUrl, setPersistedResultUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [dependencyStatus, setDependencyStatus] = useState<DependencyStatus | null>(null);
+  const [dependencyError, setDependencyError] = useState("");
+  const [checkingDependencies, setCheckingDependencies] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
   const api = useCallback((path: string) => apiBase.replace(/\/$/, "") + path, [apiBase]);
   const comparisonProducts = (recommendations.length ? recommendations : products).slice(0, 5);
+
+  const refreshDependencies = useCallback(async () => {
+    if (!apiBase) return;
+    setCheckingDependencies(true);
+    setDependencyError("");
+    try {
+      const result = await requestJson<DependencyStatus>(api("/api/dependencies/status"));
+      setDependencyStatus(result);
+    } catch (caught) {
+      setDependencyError(caught instanceof Error ? caught.message : "Dependency diagnostic request failed.");
+    } finally {
+      setCheckingDependencies(false);
+    }
+  }, [api, apiBase]);
 
   const loadCatalog = useCallback(async () => {
     if (!apiBase) return;
@@ -126,6 +152,7 @@ export default function RoomStudioWorkflow({
   }, [api, apiBase]);
 
   useEffect(() => { void loadCatalog(); }, [loadCatalog]);
+  useEffect(() => { void refreshDependencies(); }, [refreshDependencies]);
   useEffect(() => {
     setMaskAssetId("");
     setMaskUrl("");
@@ -440,6 +467,20 @@ export default function RoomStudioWorkflow({
       <div><strong>Room workflow</strong><small>Persistence · vision · catalog · preferences · agent</small></div>
     </div>
     {!apiBase && <p className="wf-hint">Set VITE_API_BASE_URL and start the local API to use project persistence and model tools.</p>}
+    <div className="wf-step wf-dependency-status">
+      <div className="wf-step-title">Service diagnostics</div>
+      <button type="button" disabled={!apiBase || checkingDependencies} onClick={() => void refreshDependencies()}>
+        {checkingDependencies ? "Checking services…" : "Refresh service status"}
+      </button>
+      {dependencyStatus && <>
+        <div className="wf-service-row"><span>Local API</span><strong>{dependencyStatus.localApi?.state || "unknown"}</strong></div>
+        <div className="wf-service-row"><span>SwarmUI endpoint</span><strong>{dependencyStatus.swarmui?.state || "unknown"}</strong></div>
+        <div className="wf-service-row"><span>DINO / SAM2</span><strong>{dependencyStatus.vision?.state === "ready_for_smoke_test" ? "configured, smoke test needed" : "needs configuration"}</strong></div>
+        <div className="wf-service-row"><span>InSpatio</span><strong>{dependencyStatus.inspatio?.ready ? "configured, smoke test needed" : (dependencyStatus.inspatio?.state || "unknown")}</strong></div>
+        <small>{dependencyStatus.note || "Readiness and reachability checks are not inference quality tests."}</small>
+      </>}
+      {dependencyError && <div className="wf-error" role="alert">{dependencyError}</div>}
+    </div>
 
     <div className="wf-step">
       <div className="wf-step-title">1. Save room project</div>
