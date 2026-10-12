@@ -98,12 +98,14 @@ Main local endpoints:
 - `POST /api/rooms` and `GET /api/rooms`: ingest and list room projects.
 - `GET /api/rooms/{room_id}/assets/{asset_id}`: stream an asset only when it belongs to that room.
 - `GET /api/vision/status`: configuration and package readiness for Grounding DINO and SAM2.
+- `GET /api/dependencies/status`: reports SwarmUI HTTP reachability, vision package/checkpoint configuration, and InSpatio source/checkpoint path status. It does not run expensive inference and does not prove output quality.
 - `POST /api/vision/detect` then `POST /api/vision/segment`: propose furniture boxes and save reviewable masks.
 - `POST /api/rooms/{room_id}/masks`: save a user-painted black/white mask with source-dimension checks.
 - `GET/POST /api/catalog/products`: view or add sourced catalog entries with optional URLs and verified dimensions.
 - `GET /api/catalog/recommendations` and `POST /api/preferences/{profile_id}/feedback`: rank catalog products and update a transparent preference vector from user choices.
 - `scripts/import_furniture_catalog.py`: validate a sourced CSV in dry-run mode, then explicitly opt in to importing valid rows. See [Furniture catalog import](docs/FURNITURE_CATALOG.md).
 - `GET /api/rooms/{room_id}/design-versions`: list saved replacement versions.
+- `POST /api/agent/workflows`, `POST /api/agent/workflows/{run_id}/approve`, and `POST /api/agent/workflows/{run_id}/execute`: create, approve and explicitly execute a registered replacement workflow.
 - `POST /api/rooms/{room_id}/replace`: inpaint from a stored source image, reviewed mask asset and selected catalog product, then save the output as a new design version.
 
 DINO/SAM packages and checkpoints are optional. Readiness checks do not prove that a model can load or produce a useful mask. Configure matching checkpoints, restart the API, and run an actual local smoke test. The manual mask editor remains available when the vision models are not configured.
