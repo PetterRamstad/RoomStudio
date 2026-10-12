@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import os
 from pathlib import Path
 from typing import Any
@@ -330,10 +331,17 @@ class VisionService:
                 ).to(self._device())
                 with torch.inference_mode():
                     outputs = self._detector(**inputs)
-                results = self._detector_processor.post_process_grounded_object_detection(
+                post_process = self._detector_processor.post_process_grounded_object_detection
+                # Transformers versions use either "threshold" or the older
+                # "box_threshold" parameter name for Grounding DINO.
+                post_parameters = inspect.signature(post_process).parameters
+                threshold_parameter = (
+                    "threshold" if "threshold" in post_parameters else "box_threshold"
+                )
+                results = post_process(
                     outputs,
                     inputs.input_ids,
-                    box_threshold=box_threshold,
+                    **{threshold_parameter: box_threshold},
                     text_threshold=text_threshold,
                     target_sizes=[image.size[::-1]],
                 )[0]
