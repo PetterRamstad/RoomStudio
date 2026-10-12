@@ -131,9 +131,11 @@ export default function RoomStudioWorkflow({
   const [error, setError] = useState("");
 
   const api = useCallback((path: string) => apiBase.replace(/\/$/, "") + path, [apiBase]);
+  const apiTokenRef = useRef(apiToken);
+  apiTokenRef.current = apiToken;
   const requestJson = useCallback(
-    <T,>(url: string, init?: RequestInit) => requestJsonRaw<T>(url, init, apiToken),
-    [apiToken],
+    <T,>(url: string, init?: RequestInit) => requestJsonRaw<T>(url, init, apiTokenRef.current),
+    [],
   );
   const fetchAssetObjectUrl = useCallback(async (path: string) => {
     const headers = new Headers();
