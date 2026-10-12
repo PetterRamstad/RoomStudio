@@ -114,7 +114,7 @@ DINO/SAM packages and checkpoints are optional. Readiness checks do not prove th
 
 The first recommender is intentionally transparent and content-based. It learns counts for selected style tags, materials/colors and product categories from explicit comparison feedback. It does not train on the room image dataset implicitly. Product dimensions may be left unknown, but must be explicitly verified before they can be treated as verified constraints.
 
-The design agent currently uses a registered, deterministic tool workflow. It prepares a replacement plan, requires user approval, and then executes only the stored-mask inpainting action. It cannot access an arbitrary filesystem path or run shell commands. The agent does not start GPU work merely because a plan is created or approved.
+The design agent currently uses a registered, deterministic tool workflow. It prepares a replacement plan, records a deterministic critic/risk review and an input verifier result, requires user approval, and then atomically claims the workflow before executing the stored-mask inpainting action. Failed/interrupted runs are recorded. It cannot access an arbitrary filesystem path or run shell commands. The agent does not start GPU work merely because a plan is created or approved.
 
 RoomStudio's local API is unauthenticated by default for local development and must not be exposed directly to the public internet. Use a private, authenticated access layer before remote access. CORS configuration alone is not authentication.
 
@@ -155,7 +155,8 @@ The worker writes distinct target camera matrices for the `orbit`, `zoom`, and `
 Endpoints:
 - `GET /api/spatial/inspatio/status`: worker configuration and queue readiness.
 - `POST /api/spatial/inspatio/jobs`: queue a job with `sourceImage`, `trajectory`, and optional `roomId` / `roomType`.
-- `GET /api/spatial/inspatio/jobs/{job_id}`: inspect state, elapsed time, errors, logs, and related room/asset IDs.
+- `GET /api/spatial/inspatio/jobs/{job_id}`: inspect state, attempts, elapsed time, errors, logs, and related room/asset IDs.
+- `POST /api/spatial/inspatio/jobs/{job_id}/retry`: explicitly retry a failed job by reusing its job record and original room asset.
 - `GET /api/spatial/inspatio/jobs/{job_id}/result`: stream the completed MP4.
 
 Keep the current SwarmUI furniture-replacement routes independent of InSpatio. For model selection and license considerations, see [Spatial model integration evaluation](docs/SPATIAL_MODEL_INTEGRATION.md).
