@@ -68,3 +68,15 @@
 .wf-service-row span{color:#73766d}
 .wf-service-row strong{font-size:10px;font-weight:650;text-align:right;max-width:60%;overflow-wrap:anywhere}
 .wf-dependency-status>small{color:#77796f;font-size:9px;line-height:1.4}
+
+
+.wf-version-list{display:flex;flex-direction:column;gap:7px;margin-top:5px}
+.wf-version-list>strong{font-size:10px}
+.wf-version{display:flex;align-items:center;gap:8px;border:1px solid #e5e2da;border-radius:7px;padding:5px}
+.wf-version>img{width:76px;height:52px;object-fit:cover;border-radius:4px;background:#eee}
+.wf-version>div{display:flex;flex:1;flex-direction:column;gap:3px;min-width:0}
+.wf-version small{font-size:9px;color:#72756b;overflow-wrap:anywhere}
+.wf-compare-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:7px}
+.wf-compare-grid>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.wf-compare-grid span{font-size:9px;letter-spacing:.06em;color:#77796f;font-weight:700}
+.wf-compare-grid img{width:100%;height:110px;object-fit:contain;background:#f0efe9;border:1px solid #e3e0d8;border-radius:7px}
