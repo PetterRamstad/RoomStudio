@@ -80,6 +80,7 @@ class Job:
     trajectory: str
     room_id: str
     input_asset_id: str
+    input_source: str = "original"
     state: str = "queued"
     attempts: int = 1
     created_at: str = field(default_factory=_now)
@@ -109,6 +110,7 @@ class Job:
             "error": self.error,
             "logTail": self.log_tail,
             "inputAssetId": self.input_asset_id,
+            "inputSource": self.input_source,
             "outputAssetId": self.output_asset_id,
             "resultUrl": self.output_url,
         }
@@ -182,7 +184,10 @@ class InSpatioWorker:
     def submit(
         self, source_data_url: str, trajectory: str,
         room_id: str | None = None, room_type: str = "Living room",
+        input_source: str = "original",
     ) -> dict[str, Any]:
+        if input_source not in {"original", "generated"}:
+            raise ValueError("inputSource must be either 'original' or 'generated'.")
         if trajectory not in TRAJECTORIES:
             raise ValueError("trajectory must be one of: " + ", ".join(sorted(TRAJECTORIES)) + ".")
         status = self.status()
@@ -196,16 +201,24 @@ class InSpatioWorker:
             room = store.get_room(room_id)
             if room is None or room.get("sourceAsset") is None:
                 raise ValueError("roomId must identify a room with a saved source image.")
-            if hashlib.sha256(canonical).hexdigest() != room["sourceAsset"]["sha256"]:
-                raise ValueError(
-                    "sourceImage must match the saved room source image. Save the current photo as a room project first."
-                )
+            if input_source == "original":
+                if hashlib.sha256(canonical).hexdigest() != room["sourceAsset"]["sha256"]:
+                    raise ValueError(
+                        "sourceImage must match the saved room source image. Save the current photo as a room project first."
+                    )
+                input_asset = room["sourceAsset"]
+            else:
+                with Image.open(BytesIO(canonical)) as image:
+                    width, height = image.size
+                input_asset = store.save_asset(room_id, canonical, "generated-inspatio-input", "image/png", width, height)
         else:
+            if input_source != "original":
+                raise ValueError("Save the room project before using a generated image as InSpatio input.")
             room = store.ingest_room(raw, room_type=room_type)
             room_id = room["id"]
+            input_asset = room["sourceAsset"]
 
-        source_asset = room["sourceAsset"]
-        source_path = store.get_asset_path(room_id, source_asset["id"])
+        source_path = store.get_asset_path(room_id, input_asset["id"])
         job_id = str(uuid.uuid4())
         job_dir = self.output_root / job_id
         job_dir.mkdir(parents=True, exist_ok=False)
@@ -215,8 +228,9 @@ class InSpatioWorker:
             store.create_job(
                 room_id,
                 "inspatio-viewpoint",
-                input_asset_id=source_asset["id"],
-                metadata={"trajectory": trajectory, "attempt": 1, "resultUrl": f"/api/spatial/inspatio/jobs/{job_id}/result"},
+                input_asset_id=input_asset["id"],
+                metadata={"trajectory": trajectory, "attempt": 1, "inputSource": input_source,
+                          "inputAssetId": input_asset["id"], "resultUrl": f"/api/spatial/inspatio/jobs/{job_id}/result"},
                 job_id=job_id,
             )
         except Exception:
@@ -227,7 +241,8 @@ class InSpatioWorker:
             id=job_id,
             trajectory=trajectory,
             room_id=room_id,
-            input_asset_id=source_asset["id"],
+            input_asset_id=input_asset["id"],
+            input_source=input_source,
             input_artifact=str(input_path),
             output_url=f"/api/spatial/inspatio/jobs/{job_id}/result",
         )
@@ -262,6 +277,7 @@ class InSpatioWorker:
             trajectory=metadata.get("trajectory", "static"),
             room_id=stored["roomId"],
             input_asset_id=stored.get("inputAssetId") or "",
+            input_source=metadata.get("inputSource", "original"),
             state=stored["state"],
             attempts=int(metadata.get("attempt", 1)),
             created_at=stored["createdAt"],
@@ -319,6 +335,7 @@ class InSpatioWorker:
                 trajectory=metadata.get("trajectory", "static"),
                 room_id=room_id,
                 input_asset_id=input_asset_id,
+                input_source=(stored.get("metadata") or {}).get("inputSource", "original"),
                 state="queued",
                 attempts=int(metadata.get("attempt", 2)),
                 created_at=stored["createdAt"],
@@ -361,6 +378,8 @@ class InSpatioWorker:
             "resultUrl": job.output_url,
             "elapsedSeconds": job.elapsed_seconds,
             "attempt": job.attempts,
+            "inputSource": job.input_source,
+            "inputAssetId": job.input_asset_id,
         }
         try:
             _room_store().update_job(
