@@ -94,6 +94,7 @@ export default function RoomStudioWorkflow({
   const [recommendations, setRecommendations] = useState<Product[]>([]);
   const [productId, setProductId] = useState("");
   const [feedbackChoiceId, setFeedbackChoiceId] = useState("");
+  const [preferenceFeedbackType, setPreferenceFeedbackType] = useState<"choose" | "dislike" | "not_interested">("choose");
   const [preferenceVersion, setPreferenceVersion] = useState(0);
   const [newId, setNewId] = useState("catalog-sofa-1");
   const [newName, setNewName] = useState("Beige linen sofa");
@@ -368,10 +369,14 @@ export default function RoomStudioWorkflow({
       await requestJson(api("/api/preferences/local/feedback"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ shownProductIds, chosenProductId: feedbackChoiceId }),
+        body: JSON.stringify({ shownProductIds, chosenProductId: feedbackChoiceId, feedbackType: preferenceFeedbackType }),
       });
       await loadCatalog();
-      setMessage("Feedback saved. The next comparison round uses the updated preference ranking.");
+      setMessage(preferenceFeedbackType === "choose"
+        ? "Preference saved. The next comparison round uses this positive signal."
+        : preferenceFeedbackType === "dislike"
+        ? "Dislike saved. Similar styles and materials will be ranked lower in future rounds."
+        : "Not interested saved. Future recommendations will avoid leaning toward these features.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not save feedback.");
     } finally {
@@ -645,7 +650,7 @@ export default function RoomStudioWorkflow({
 
     <div className="wf-step">
       <div className="wf-step-title"><Sparkles size={14}/> 4. Preference feedback</div>
-      <p>Round {preferenceVersion + 1}: choose the product you prefer from the current comparison set.</p>
+      <p>Round {preferenceVersion + 1}: select a product, then say how you feel about it. Negative feedback is retained separately from the derived preference profile.</p>
       {comparisonProducts.map((item) => <button
         type="button"
         key={item.id}
@@ -655,8 +660,13 @@ export default function RoomStudioWorkflow({
         <span>{item.name}</span>
         <small>{item.matchReasons?.slice(0, 2).join("; ") || item.styleTags.join(", ") || item.category}</small>
       </button>)}
+      <div className="wf-feedback-types" role="group" aria-label="Feedback for the selected product">
+        <button type="button" aria-pressed={preferenceFeedbackType === "choose"} className={preferenceFeedbackType === "choose" ? "wf-feedback-selected" : ""} onClick={() => setPreferenceFeedbackType("choose")}>Prefer this</button>
+        <button type="button" aria-pressed={preferenceFeedbackType === "dislike"} className={preferenceFeedbackType === "dislike" ? "wf-feedback-selected" : ""} onClick={() => setPreferenceFeedbackType("dislike")}>Dislike</button>
+        <button type="button" aria-pressed={preferenceFeedbackType === "not_interested"} className={preferenceFeedbackType === "not_interested" ? "wf-feedback-selected" : ""} onClick={() => setPreferenceFeedbackType("not_interested")}>Not interested</button>
+      </div>
       <button type="button" disabled={!apiBase || !feedbackChoiceId || comparisonProducts.length < 2 || busy} onClick={submitPreference}>
-        I prefer this item
+        {preferenceFeedbackType === "choose" ? "Save preference" : preferenceFeedbackType === "dislike" ? "Save dislike" : "Save not interested"}
       </button>
       {recommendations.slice(0, 3).map((item) => <div className="wf-recommendation" key={item.id}>
         <span>{item.name}</span><small>Score {item.score ?? 0}{item.matchReasons?.length ? " · " + item.matchReasons.join("; ") : ""}</small>
