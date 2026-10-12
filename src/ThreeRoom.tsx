@@ -74,13 +74,7 @@ export default function ThreeRoom({ items, width, depth }: Props) {
         cancelAnimationFrame(frame); observer.disconnect(); controls.dispose(); renderer.dispose();
         if (renderer.domElement.parentElement === element) element.removeChild(renderer.domElement);
         state.current = null;
-        scene.traverse(object => {
-          if (object instanceof THREE.Mesh) {
-            object.geometry.dispose();
-            const mats = Array.isArray(object.material) ? object.material : [object.material];
-            mats.forEach(material => material.dispose());
-          }
-        });
+        disposeObjectResources(scene);
       };
     } catch (error) {
       console.error("Could not initialize the 3D renderer. Check WebGL support.", error);
@@ -92,6 +86,8 @@ export default function ThreeRoom({ items, width, depth }: Props) {
   useEffect(() => {
     const current = state.current;
     if (!current) return;
+    // Group.clear() only detaches meshes; dispose GPU resources first to avoid leaks on edits.
+    disposeObjectResources(current.group);
     current.group.clear();
     items.forEach(item => {
       const material = new THREE.MeshStandardMaterial({ color: item.color, roughness: 0.68 });
