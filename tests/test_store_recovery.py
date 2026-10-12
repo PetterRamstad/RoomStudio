@@ -73,7 +73,7 @@ def test_running_jobs_are_marked_interrupted_after_store_reopen(tmp_path):
     job = store.create_job(room["id"], "inference")
     store.update_job(job["id"], state="running")
 
-    reopened = RoomStore(database, artifact_root)
+    reopened = RoomStore(database, artifact_root, recover_interrupted_jobs=True)
     recovered = reopened.get_job(job["id"])
 
     assert recovered["state"] == "failed"
