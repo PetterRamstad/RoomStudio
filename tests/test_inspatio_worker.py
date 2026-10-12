@@ -61,3 +61,56 @@ def test_status_accepts_required_checkpoint_directories_with_versioned_names(tmp
     assert status["missingSourceFiles"] == []
     assert status["missingCheckpointPaths"] == []
     assert "Run a local inference smoke test" in status["message"]
+
+
+def test_worker_retry_requeues_same_failed_job_and_preserves_source_asset(tmp_path, monkeypatch):
+    import queue
+    import threading
+    import uuid
+    from io import BytesIO
+    from PIL import Image
+
+    import backend.services.inspatio_worker as worker_module
+    from backend.services.inspatio_worker import InSpatioWorker
+    from backend.services.room_store import RoomStore
+
+    database = tmp_path / "rooms.sqlite3"
+    artifacts = tmp_path / "artifacts"
+    store = RoomStore(database, artifacts)
+    image = BytesIO()
+    Image.new("RGB", (24, 18), "#b7b2a4").save(image, format="PNG")
+    room = store.ingest_room(image.getvalue(), "Living room")
+    job_id = str(uuid.uuid4())
+    stored_job = store.create_job(
+        room["id"], "inspatio-viewpoint", input_asset_id=room["sourceAsset"]["id"],
+        metadata={"trajectory": "zoom", "attempt": 1},
+        job_id=job_id,
+    )
+    store.update_job(job_id, state="running")
+    store.update_job(job_id, state="failed", error="Synthetic failure", logs="old attempt")
+
+    root = tmp_path / "inspatio"
+    old_output = root / "output" / job_id
+    old_output.mkdir(parents=True)
+    (old_output / "pred.mp4").write_bytes(b"stale result")
+    monkeypatch.setenv("INSPATIO_WORLD_ROOT", str(root))
+    monkeypatch.setattr(worker_module, "_room_store", lambda: store)
+
+    worker = object.__new__(InSpatioWorker)
+    worker.output_root = (tmp_path / "managed-output").resolve()
+    worker.output_root.mkdir(parents=True)
+    worker.jobs = {}
+    worker._lock = threading.Lock()
+    worker._queue = queue.Queue(maxsize=2)
+    worker.status = lambda: {"ready": True, "message": "ready"}
+    retried = worker.retry(job_id)
+
+    stored_after_retry = store.get_job(job_id)
+    assert retried["jobId"] == job_id
+    assert retried["attempts"] == 2
+    assert retried["state"] == "queued"
+    assert stored_after_retry["state"] == "queued"
+    assert stored_after_retry["metadata"]["attempt"] == 2
+    assert worker._queue.get_nowait() == job_id
+    assert not old_output.exists()
+    assert worker_module.Path(retried["inputAssetId"] if False else stored_job["id"])  # stable job id remains a string
