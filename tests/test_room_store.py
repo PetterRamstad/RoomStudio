@@ -78,3 +78,26 @@ def test_save_asset_from_file_copies_large_artifact_inside_room_storage(tmp_path
     assert asset["mimeType"] == "video/mp4"
     assert asset["kind"] == "inspatio-viewpoint-video"
     assert store.get_asset_path(room["id"], asset["id"]).read_bytes() == source.read_bytes()
+
+
+def test_failed_job_can_be_requeued_without_creating_a_second_record(tmp_path):
+    store = RoomStore(tmp_path / "rooms.sqlite3", tmp_path / "artifacts")
+    room = store.ingest_room(png_bytes(), room_type="Living room")
+    job = store.create_job(
+        room["id"], "inspatio-viewpoint", input_asset_id=room["sourceAsset"]["id"],
+        metadata={"trajectory": "orbit", "attempt": 1},
+    )
+    store.update_job(job["id"], state="running")
+    store.update_job(job["id"], state="failed", error="CUDA out of memory", logs="trace")
+
+    retried = store.requeue_failed_job(job["id"])
+
+    assert retried["id"] == job["id"]
+    assert retried["state"] == "queued"
+    assert retried["error"] is None
+    assert retried["logs"] == ""
+    assert retried["metadata"]["attempt"] == 2
+    assert len(store.list_rooms()) == 1
+
+    with pytest.raises(ValueError, match="Only failed"):
+        store.requeue_failed_job(job["id"])
