@@ -1,7 +1,19 @@
+import base64
+from io import BytesIO
+
 from fastapi.testclient import TestClient
+from PIL import Image
+
 from backend.app import app, swarmui_url
 
 client = TestClient(app)
+
+
+def valid_image_data_url():
+    buffer = BytesIO()
+    Image.new("RGB", (16, 16), "white").save(buffer, format="PNG")
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    return f"data:image/png;base64,{encoded}"
 
 
 def test_health():
@@ -78,7 +90,7 @@ def test_inspatio_job_requires_configured_worker(monkeypatch):
     monkeypatch.delenv("INSPATIO_WORLD_PYTHON", raising=False)
     monkeypatch.delenv("INSPATIO_SCENE_TEMPLATE", raising=False)
     response = client.post("/api/spatial/inspatio/jobs", json={
-        "sourceImage": "data:image/png;base64,YWJj",
+        "sourceImage": valid_image_data_url(),
         "trajectory": "orbit",
     })
     assert response.status_code in {400, 503}
