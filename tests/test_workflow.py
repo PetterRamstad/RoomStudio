@@ -22,6 +22,9 @@ def test_workflow_is_created_pending_approval_and_logs_plan(tmp_path):
     assert created["status"] == "awaiting_approval"
     assert created["approvalRequired"] is True
     assert created["events"][0]["tool"] == "get_room_state"
+    assert any(event["tool"] == "critic_review" for event in created["events"])
+    assert any(event["tool"] == "verify_replacement_inputs" and event["status"] == "blocked"
+               for event in created["events"])
     assert created["events"][-1]["tool"] == "request_user_approval"
 
 
