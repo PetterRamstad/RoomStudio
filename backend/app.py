@@ -179,14 +179,14 @@ async def _generate_with_swarmui(request: DesignRequest) -> dict[str, Any]:
     timeout_seconds = max(30, min(int(os.getenv("SWARMUI_TIMEOUT_SECONDS", "600")), 1800))
     model = os.getenv("SWARMUI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
     try:
-        inpaint_creativity = float(os.getenv("SWARMUI_INPAINT_CREATIVITY", "0.75"))
+        inpaint_creativity = float(os.getenv("SWARMUI_INPAINT_CREATIVITY", "0.90"))
     except ValueError:
-        inpaint_creativity = 0.75
+        inpaint_creativity = 0.90
     inpaint_creativity = max(0.6, min(inpaint_creativity, 1.0))
     try:
-        inpaint_steps = int(os.getenv("SWARMUI_INPAINT_STEPS", "30"))
+        inpaint_steps = int(os.getenv("SWARMUI_INPAINT_STEPS", "35"))
     except ValueError:
-        inpaint_steps = 30
+        inpaint_steps = 35
     inpaint_steps = max(20, min(inpaint_steps, 50))
     prompt = (
         f"{request.prompt}\nRoom type: {request.roomType}. Style: {request.style}. "
@@ -230,11 +230,17 @@ async def _generate_with_swarmui(request: DesignRequest) -> dict[str, Any]:
             f"\nFurniture replacement objective: replace the entire masked {request.targetFurniture} "
             "with the specific replacement described in the user's design brief. Treat explicit color, "
             "upholstery material, silhouette, and seat-count instructions as requirements, not suggestions. "
-            "If a color is specified, make that color clearly visible across the furniture upholstery; "
-            "do not retain the source upholstery color or merely change small decorative details. "
+            "Apply the requested color to the actual main upholstery surfaces: backrest, seat cushions, "
+            "arms, and upholstered base where visible. Do not satisfy the color request by changing only "
+            "throw pillows, accent cushions, piping, or small decorative details. The main body upholstery "
+            "must clearly show the requested color and must not retain the original upholstery color. "
             "Edit every part of the target that is covered by the white mask. "
             "Preserve the camera view, room architecture, windows, walls, floor, lighting, and all "
             "unmasked furniture. Do not redesign the room."
+        )
+        payload["negativeprompt"] += (
+            ", unchanged target furniture, unchanged original upholstery, color applied only to throw "
+            "pillows, color applied only to decorative cushions, original upholstery color retained"
         )
         payload.update({
             "prompt": prompt,
@@ -244,6 +250,7 @@ async def _generate_with_swarmui(request: DesignRequest) -> dict[str, Any]:
             # Composite masking still preserves the area outside the selected mask.
             "initimagecreativity": inpaint_creativity,
             "steps": inpaint_steps,
+            "cfgscale": 8.0,
             "maskblur": 6,
             "maskgrow": 4,
             "initimagerecompositemask": True,
