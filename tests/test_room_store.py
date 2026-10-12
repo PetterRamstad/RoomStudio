@@ -63,3 +63,18 @@ def test_create_and_update_processing_job(tmp_path):
     assert updated["state"] == "failed"
     assert updated["error"] == "No model configured"
     assert store.get_job(job["id"])["state"] == "failed"
+
+
+def test_save_asset_from_file_copies_large_artifact_inside_room_storage(tmp_path):
+    store = RoomStore(tmp_path / "rooms.sqlite3", tmp_path / "artifacts")
+    room = store.create_room_record(room_type="Living room")
+    source = tmp_path / "inference-result.mp4"
+    source.write_bytes(b"small test video payload")
+
+    asset = store.save_asset_from_file(
+        room["id"], source, "inspatio-viewpoint-video", "video/mp4"
+    )
+
+    assert asset["mimeType"] == "video/mp4"
+    assert asset["kind"] == "inspatio-viewpoint-video"
+    assert store.get_asset_path(room["id"], asset["id"]).read_bytes() == source.read_bytes()
