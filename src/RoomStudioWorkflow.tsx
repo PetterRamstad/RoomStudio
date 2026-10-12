@@ -120,6 +120,8 @@ export default function RoomStudioWorkflow({
   const [maskUrl, setMaskUrl] = useState("");
   const [workflow, setWorkflow] = useState<WorkflowRun | null>(null);
   const [designVersions, setDesignVersions] = useState<DesignVersion[]>([]);
+  const [historicalPreview, setHistoricalPreview] = useState<string | null>(null);
+  const [historicalPreviewVersionId, setHistoricalPreviewVersionId] = useState<string | null>(null);
   const [persistedResultUrl, setPersistedResultUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dependencyStatus, setDependencyStatus] = useState<DependencyStatus | null>(null);
@@ -133,6 +135,15 @@ export default function RoomStudioWorkflow({
     <T,>(url: string, init?: RequestInit) => requestJsonRaw<T>(url, init, apiToken),
     [apiToken],
   );
+  const fetchAssetObjectUrl = useCallback(async (path: string) => {
+    const headers = new Headers();
+    if (apiToken.trim()) headers.set("Authorization", "Bearer " + apiToken.trim());
+    const response = await fetch(api(path), { headers });
+    if (!response.ok) {
+      throw new Error("Could not load image asset (HTTP " + response.status + ").");
+    }
+    return URL.createObjectURL(await response.blob());
+  }, [api, apiToken]);
   const comparisonProducts = (recommendations.length ? recommendations : products).slice(0, 5);
 
   const loadDesignVersions = useCallback(async () => {
@@ -191,6 +202,12 @@ export default function RoomStudioWorkflow({
   useEffect(() => { void loadCatalog(); }, [loadCatalog]);
   useEffect(() => { void refreshDependencies(); }, [refreshDependencies]);
   useEffect(() => { void loadDesignVersions(); }, [loadDesignVersions]);
+  useEffect(() => () => {
+    if (maskUrl?.startsWith("blob:")) URL.revokeObjectURL(maskUrl);
+  }, [maskUrl]);
+  useEffect(() => () => {
+    if (historicalPreview?.startsWith("blob:")) URL.revokeObjectURL(historicalPreview);
+  }, [historicalPreview]);
   useEffect(() => {
     setMaskAssetId("");
     setMaskUrl("");
@@ -236,7 +253,7 @@ export default function RoomStudioWorkflow({
         }
       );
       setMaskAssetId(result.maskAsset.id);
-      setMaskUrl(api(result.maskUrl));
+      setMaskUrl(manualMaskImage);
       setSelectedDetection(null);
       setMessage("Manual mask saved as a room asset. Review it before generating the replacement.");
     } catch (caught) {
@@ -333,9 +350,10 @@ export default function RoomStudioWorkflow({
           box: [detection.box.x1, detection.box.y1, detection.box.x2, detection.box.y2],
         }),
       });
+      const previewUrl = await fetchAssetObjectUrl(result.maskUrl);
       setSelectedDetection(detection);
       setMaskAssetId(result.maskAsset.id);
-      setMaskUrl(api(result.maskUrl));
+      setMaskUrl(previewUrl);
       setMessage("Segmentation created (confidence " + result.confidence.toFixed(2) +
         "). Check the mask preview. It is not used until you click a replacement action.");
     } catch (caught) {
@@ -394,6 +412,8 @@ export default function RoomStudioWorkflow({
         }),
       });
       onGeneratedResult(result.imageDataUrl);
+      setHistoricalPreview(null);
+      setHistoricalPreviewVersionId(null);
       setPersistedResultUrl(result.imageDataUrl);
       await loadDesignVersions();
       setMessage("Replacement created and saved as a new design version. The original photo remains unchanged.");
@@ -460,11 +480,31 @@ export default function RoomStudioWorkflow({
       );
       setWorkflow(result.workflow);
       onGeneratedResult(result.result.imageDataUrl);
+      setHistoricalPreview(null);
+      setHistoricalPreviewVersionId(null);
       setPersistedResultUrl(result.result.imageDataUrl);
       await loadDesignVersions();
       setMessage("Approved agent workflow completed and saved its design version.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Agent workflow execution failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function previewSavedVersion(version: DesignVersion) {
+    if (!apiBase || !roomId || !version.outputAssetId) return;
+    setBusy(true);
+    setError("");
+    try {
+      const previewUrl = await fetchAssetObjectUrl(
+        "/api/rooms/" + roomId + "/assets/" + version.outputAssetId
+      );
+      setHistoricalPreview(previewUrl);
+      setHistoricalPreviewVersionId(version.id);
+      setMessage("Previewing saved version " + version.id + ". This does not replace or modify the current result.");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not load saved design version.");
     } finally {
       setBusy(false);
     }
@@ -651,17 +691,15 @@ export default function RoomStudioWorkflow({
       {designVersions.length > 0 && <div className="wf-version-list">
         <strong>{designVersions.length} saved version{designVersions.length === 1 ? "" : "s"}</strong>
         {designVersions.map((version) => <div className="wf-version" key={version.id}>
-          {version.outputAssetId && <img
-            src={api("/api/rooms/" + roomId + "/assets/" + version.outputAssetId)}
-            alt={"Saved design version " + version.id}
-            loading="lazy"
-          />}
+          {historicalPreview && historicalPreviewVersionId === version.id &&
+            <img src={historicalPreview} alt={"Saved design version " + version.id} loading="lazy" />}
           <div><small>{new Date(version.createdAt).toLocaleString()}</small><small>Product: {version.productId || "not specified"}</small></div>
+          {version.outputAssetId && <button type="button" disabled={busy} onClick={() => void previewSavedVersion(version)}>Preview</button>}
         </div>)}
       </div>}
       {sourceImage && <div className="wf-compare-grid">
         <div><span>ORIGINAL</span><img src={sourceImage} alt="Original room photograph"/></div>
-        <div><span>CURRENT RESULT</span><img src={generatedResult} alt="Current generated room replacement"/></div>
+        <div><span>{historicalPreview ? "SAVED VERSION" : "CURRENT RESULT"}</span><img src={historicalPreview || generatedResult} alt="Generated room replacement"/></div>
       </div>}
     </div>}
     {message && <div className="wf-message">{message}</div>}
