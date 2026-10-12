@@ -60,3 +60,11 @@
 .wf-comparison-choice span{font-weight:650;font-size:10px}
 .wf-comparison-choice small{font-size:10px;color:#77796f;line-height:1.35}
 .workflow-panel button.wf-selected{border-color:#7d8b6d;background:#edf0e8}
+
+
+.wf-dependency-status{background:#faf9f5;border:1px solid #e7e4dc;border-radius:8px;padding:9px}
+.wf-service-row{display:flex;justify-content:space-between;gap:8px;align-items:flex-start;padding:4px 0;border-bottom:1px dashed #e6e3dc;font-size:10px}
+.wf-service-row:last-of-type{border-bottom:0}
+.wf-service-row span{color:#73766d}
+.wf-service-row strong{font-size:10px;font-weight:650;text-align:right;max-width:60%;overflow-wrap:anywhere}
+.wf-dependency-status>small{color:#77796f;font-size:9px;line-height:1.4}
