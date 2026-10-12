@@ -81,6 +81,8 @@
 
 ## Task 4: Furniture catalog and controlled replacement
 
+Catalog CSV import is available through `scripts/import_furniture_catalog.py`. See `docs/FURNITURE_CATALOG.md` for required columns, dry-run behavior, and provenance rules.
+
 **Files (proposed):** `backend/models/catalog.py`, `backend/services/catalog.py`, `backend/services/replacement.py`, `tests/test_catalog.py`, UI product selector.
 
 - [ ] Define products and sourced metadata/attribution; do not invent dimensions.
@@ -143,7 +145,7 @@
 ## Required local validation commands
 
 ```bash
-npm ci
+npm install
 npm run build
 python -m pip install -r backend/requirements.txt
 python -m pytest -q
