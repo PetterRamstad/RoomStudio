@@ -28,6 +28,7 @@ export default function App() {
   const [maskImage,setMaskImage] = useState<string|null>(null);
   const handleMaskChange = useCallback((value:string|null)=>setMaskImage(value),[]);
   const [result,setResult] = useState<string|null>(null);
+  const [imagePreview,setImagePreview] = useState<{src:string;title:string}|null>(null);
   const [status,setStatus] = useState("Ready to design");
   const [busy,setBusy] = useState(false);
   const [apiMessage,setApiMessage] = useState("");
@@ -39,7 +40,23 @@ export default function App() {
   useEffect(() => () => {
     if (spatialVideo?.startsWith("blob:")) URL.revokeObjectURL(spatialVideo);
   }, [spatialVideo]);
+  useEffect(() => {
+    if (!result) return;
+    const timeout = window.setTimeout(() => {
+      resultReviewRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 120);
+    return () => window.clearTimeout(timeout);
+  }, [result]);
+  useEffect(() => {
+    if (!imagePreview) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setImagePreview(null);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [imagePreview]);
   const fileInput = useRef<HTMLInputElement>(null);
+  const resultReviewRef = useRef<HTMLElement|null>(null);
   const selectedItem = items.find(i=>i.id===selected) ?? items[0];
   const apiBase = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/,"");
   const validItems = useMemo(()=>items.map(i=>({...i,x:Math.max(0,Math.min(roomWidth-i.w,i.x)),z:Math.max(0,Math.min(roomDepth-i.d,i.z))})),[items,roomWidth,roomDepth]);
@@ -184,8 +201,51 @@ export default function App() {
           {tab==="3d"?<ThreeRoom items={validItems} width={roomWidth} depth={roomDepth}/>:<FloorPlan items={validItems} width={roomWidth} depth={roomDepth} selected={selected} onSelect={setSelected} onMove={updateItem}/>}
           <div className="canvas-badge"><span className="live-dot"/>{tab==="3d"?"INTERACTIVE 3D SCENE":"EDITABLE FLOOR PLAN"}</div>
           <div className="canvas-toolbar"><button onClick={()=>{setRoomWidth(5);setRoomDepth(4)}} title="Reset room dimensions"><RefreshCw size={15}/></button><span className="toolbar-divider"/><button onClick={downloadPlan} title="Export layout"><Download size={15}/></button></div>
-          {result&&<div className="generated-result"><img src={result} alt="AI generated room"/><button onClick={()=>setResult(null)}><X size={14}/></button><span>AI GENERATED RESULT</span></div>}
         </div>
+        {photo&&result&&<section className="result-review panel-card" ref={resultReviewRef} aria-labelledby="result-review-title" aria-live="polite">
+          <div className="result-review-heading">
+            <div>
+              <span className="eyebrow">IMAGE RESULT</span>
+              <h2 id="result-review-title">Review your furniture replacement</h2>
+              <p>Compare the original room with the generated image. Select either image to inspect it at a larger size.</p>
+            </div>
+            <span className="result-review-status"><Check size={14}/> Result ready</span>
+          </div>
+          <div className="result-review-grid">
+            <article className="result-review-image">
+              <div className="result-image-heading">
+                <div><span className="result-number">1</span><strong>Original room photo</strong></div>
+                <span className="result-image-tag">BEFORE</span>
+              </div>
+              <button type="button" className="result-image-button" onClick={()=>setImagePreview({src:photo,title:"Original room photo"})} aria-label="Open original room photo at full size">
+                <img src={photo} alt="Original room before furniture replacement"/>
+                <span className="result-zoom-hint">Click to enlarge</span>
+              </button>
+              <p className="result-image-caption">Your source photo. It remains unchanged.</p>
+              <button type="button" className="result-secondary-action" onClick={()=>setImagePreview({src:photo,title:"Original room photo"})}>View original full size</button>
+            </article>
+            <article className="result-review-image result-review-image-output">
+              <div className="result-image-heading">
+                <div><span className="result-number">2</span><strong>Generated replacement</strong></div>
+                <span className="result-image-tag result-image-tag-new">NEW RESULT</span>
+              </div>
+              <button type="button" className="result-image-button" onClick={()=>setImagePreview({src:result,title:"Generated replacement"})} aria-label="Open generated replacement at full size">
+                <img src={result} alt="Generated room after furniture replacement"/>
+                <span className="result-zoom-hint">Click to enlarge</span>
+              </button>
+              <p className="result-image-caption">Check the changed furniture, edges, shadows and anything outside the mask.</p>
+              <div className="result-action-row">
+                <button type="button" className="result-primary-action" onClick={()=>setImagePreview({src:result,title:"Generated replacement"})}>View result full size</button>
+                <a className="result-download-action" href={result} download="roomstudio-replacement.png"><Download size={14}/> Download image</a>
+              </div>
+            </article>
+          </div>
+          <div className="result-review-guidance">
+            <strong>What to inspect</strong>
+            <p>Does the new sofa look plausible? Are its borders clean? Did the walls, floor, windows or nearby furniture change unexpectedly?</p>
+            <small>Results from “Replace selected furniture and save version” are saved automatically. For images from the separate “Replace marked furniture” button, use “Save generated version” in the Room workflow if you want to keep them in the history.</small>
+          </div>
+        </section>}
         <div className="bottom-grid">
           <div className="panel-card furniture-panel"><div className="panel-heading"><div><span className="eyebrow">SCENE OBJECTS</span><h2>Furniture & decor</h2></div><span className="count">{items.length} items</span></div><div className="object-list">{items.map(item=><button key={item.id} className={`object-row ${selected===item.id?"selected":""}`} onClick={()=>setSelected(item.id)}><span className="object-swatch" style={{background:item.color}}/><span>{item.name}</span><span className="object-size">{item.w.toFixed(1)} × {item.d.toFixed(1)}m</span></button>)}</div><div className="add-row"><button onClick={()=>addItem("Chair")}><Plus size={14}/> Chair</button><button onClick={()=>addItem("Desk")}><Plus size={14}/> Desk</button><button onClick={()=>addItem("Bed")}><Plus size={14}/> Bed</button><button onClick={()=>addItem("Wardrobe")}><Plus size={14}/> Storage</button></div></div>
           <div className="panel-card properties-panel"><div className="panel-heading"><div><span className="eyebrow">OBJECT PROPERTIES</span><h2>{selectedItem?.name||"Select an object"}</h2></div><span className="property-icon"><Ruler size={16}/></span></div>{selectedItem?<><div className="property-grid"><label><span>Width (m)</span><input type="number" min=".2" step=".1" value={selectedItem.w} onChange={e=>updateItem(selectedItem.id,{w:Math.max(.2,Math.min(roomWidth,Number(e.target.value)||.2))})}/></label><label><span>Depth (m)</span><input type="number" min=".2" step=".1" value={selectedItem.d} onChange={e=>updateItem(selectedItem.id,{d:Math.max(.2,Math.min(roomDepth,Number(e.target.value)||.2))})}/></label><label><span>X position (m)</span><input type="number" min="0" step=".1" value={selectedItem.x} onChange={e=>updateItem(selectedItem.id,{x:Math.max(0,Number(e.target.value)||0)})}/></label><label><span>Z position (m)</span><input type="number" min="0" step=".1" value={selectedItem.z} onChange={e=>updateItem(selectedItem.id,{z:Math.max(0,Number(e.target.value)||0)})}/></label></div><div className="color-row"><span>Material tone</span><div>{colors.map(c=><button key={c} aria-label={`Set color ${c}`} className={`color-chip ${selectedItem.color===c?"chosen":""}`} style={{background:c}} onClick={()=>updateItem(selectedItem.id,{color:c})}/>)}</div></div><button className="remove-item" onClick={()=>{setItems(prev=>prev.filter(i=>i.id!==selectedItem.id));setSelected(items.find(i=>i.id!==selectedItem.id)?.id||"")}}><X size={14}/> Remove object</button></>:<p>Select an object from the list.</p>}</div>
@@ -193,6 +253,15 @@ export default function App() {
         <footer className="footer-note"><Sparkles size={14}/> Prototype workspace · Layout editing is live. AI generation requires a connected local backend.</footer>
       </section>
     </div>
+    {imagePreview&&<div className="image-preview-overlay" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setImagePreview(null);}}>
+      <section className="image-preview-dialog" role="dialog" aria-modal="true" aria-label={imagePreview.title}>
+        <header className="image-preview-header">
+          <div><span className="eyebrow">IMAGE PREVIEW</span><h2>{imagePreview.title}</h2><p>Press Escape or use Close to return to RoomStudio.</p></div>
+          <button type="button" aria-label="Close enlarged image preview" className="image-preview-close" onClick={()=>setImagePreview(null)}><X size={18}/> Close</button>
+        </header>
+        <div className="image-preview-stage"><img src={imagePreview.src} alt={imagePreview.title}/></div>
+      </section>
+    </div>}
   </main>;
 }
 

@@ -418,7 +418,7 @@ export default function RoomStudioWorkflow({
       setHistoricalPreviewVersionId(null);
       setPersistedResultUrl(result.imageDataUrl);
       await loadDesignVersions();
-      setMessage("Replacement created and saved as a new design version. The original photo remains unchanged.");
+      setMessage("Replacement saved. Compare the original and generated images in the “Review your furniture replacement” panel in the main workspace.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Furniture replacement failed.");
     } finally {
@@ -486,7 +486,7 @@ export default function RoomStudioWorkflow({
       setHistoricalPreviewVersionId(null);
       setPersistedResultUrl(result.result.imageDataUrl);
       await loadDesignVersions();
-      setMessage("Approved agent workflow completed and saved its design version.");
+      setMessage("Agent replacement saved. Compare the original and generated images in the main workspace review panel.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Agent workflow execution failed.");
     } finally {
@@ -687,8 +687,8 @@ export default function RoomStudioWorkflow({
     </div>
 
     {generatedResult && roomId && <div className="wf-step">
-      <div className="wf-step-title">6. Design version history</div>
-      <p>Replacement actions already save a version. Use this action to save an image generated through the separate manual generation control.</p>
+      <div className="wf-step-title">6. Saved versions</div>
+      <p>Use this list to reopen earlier results. The latest image comparison appears in the main workspace under “Review your furniture replacement”.</p>
       <button type="button" disabled={busy} onClick={saveGeneratedVersion}>Save generated version</button>
       {designVersions.length > 0 && <div className="wf-version-list">
         <strong>{designVersions.length} saved version{designVersions.length === 1 ? "" : "s"}</strong>
