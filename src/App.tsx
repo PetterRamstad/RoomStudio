@@ -38,6 +38,7 @@ export default function App() {
   const [apiMessage,setApiMessage] = useState("");
   const [apiToken,setApiToken] = useState("");
   const [spatialTrajectory,setSpatialTrajectory] = useState<"orbit"|"zoom"|"static">("orbit");
+  const [spatialInputSource,setSpatialInputSource] = useState<"original"|"generated">("original");
   const [spatialBusy,setSpatialBusy] = useState(false);
   const [spatialJob,setSpatialJob] = useState<any>(null);
   const [spatialVideo,setSpatialVideo] = useState<string|null>(null);
@@ -231,8 +232,13 @@ export default function App() {
       setApiMessage("Set VITE_API_BASE_URL and start the RoomStudio API to use InSpatio.");
       return;
     }
-    if (!photo) {
-      setApiMessage("Upload a room photo before generating viewpoints.");
+    const selectedSpatialImage = spatialInputSource === "generated" ? result : photo;
+    if (!selectedSpatialImage) {
+      setApiMessage(spatialInputSource === "generated" ? "There is no generated still image to use. Generate a room image first, or choose Original room photo." : "Upload a room photo before generating viewpoints.");
+      return;
+    }
+    if (spatialInputSource === "generated" && !roomId) {
+      setApiMessage("Save the room project first so the generated input can be stored as a separate room asset.");
       return;
     }
     spatialAbortRef.current?.abort();
@@ -246,7 +252,7 @@ export default function App() {
       const initial = await requestJson<any>(`${apiBase}/api/spatial/inspatio/jobs`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sourceImage: photo, trajectory: spatialTrajectory, roomId: roomId || undefined, roomType }),
+        body: JSON.stringify({ sourceImage: selectedSpatialImage, inputSource: spatialInputSource, trajectory: spatialTrajectory, roomId: roomId || undefined, roomType }),
         signal: controller.signal,
       }, apiToken);
       setSpatialJob(initial);
@@ -324,9 +330,15 @@ export default function App() {
         <div className="panel-card" style={{marginTop:14}}>
           <div className="panel-heading"><div><span className="eyebrow">SPATIAL EXPLORATION</span><h2>Explore room viewpoints</h2></div><Camera size={17}/></div>
           <p className="privacy-note">Uses your uploaded room photo and the isolated InSpatio worker. Results are exploratory, not a metrically accurate 3D reconstruction.</p>
+          <label className="field-label" htmlFor="inspatio-input-source">Input image</label>
+          <div className="select-wrap"><select id="inspatio-input-source" value={spatialInputSource} onChange={e=>setSpatialInputSource(e.target.value as "original"|"generated")} disabled={spatialBusy}>
+            <option value="original">Original room photo</option>
+            <option value="generated" disabled={!result}>Generated room image{result ? "" : " (generate an image first)"}</option>
+          </select><ChevronDown size={15}/></div>
+          <p className="privacy-note">{spatialInputSource === "generated" ? "InSpatio will use the current generated still image and store it separately from the original room photo." : "InSpatio will use the original uploaded room photo."}</p>
           <label className="field-label" htmlFor="inspatio-trajectory">Camera preset</label>
           <div className="select-wrap"><select id="inspatio-trajectory" value={spatialTrajectory} onChange={e=>setSpatialTrajectory(e.target.value as "orbit"|"zoom"|"static")}><option value="orbit">Orbit preview</option><option value="zoom">Zoom preview</option><option value="static">Static preview</option></select><ChevronDown size={15}/></div>
-          <button className="generate-btn" onClick={exploreViewpoints} disabled={spatialBusy || !photo}><Camera size={16}/>{spatialBusy?"Generating viewpoints…":"Explore viewpoints"}<span className="local-pill">EXPERIMENTAL</span></button>
+          <button className="generate-btn" onClick={exploreViewpoints} disabled={spatialBusy || !(spatialInputSource === "generated" ? result : photo)}><Camera size={16}/>{spatialBusy?"Generating viewpoints…":"Explore viewpoints"}<span className="local-pill">EXPERIMENTAL</span></button>
           {spatialBusy && spatialJob?.jobId && <button type="button" className="result-secondary-action" onClick={cancelSpatialPolling}>Stop waiting (job may continue)</button>}
           {!spatialBusy && spatialJob?.jobId && ["queued", "running"].includes(spatialJob?.state) && <button type="button" className="result-secondary-action" onClick={resumeViewpoints}>Resume status polling for job {spatialJob.jobId}</button>}
           {spatialJob&&<div className="notice">Job {spatialJob.jobId}: {spatialJob.state}{spatialJob.elapsedSeconds!=null?` · ${spatialJob.elapsedSeconds}s`:""}{spatialJob.logTail? <details><summary>Inference log</summary><pre style={{whiteSpace:"pre-wrap",maxHeight:180,overflow:"auto"}}>{spatialJob.logTail}</pre></details>:null}</div>}
