@@ -6,13 +6,16 @@
 .mask-editor-section{margin:12px 0 14px}
 .mask-editor-section>p{line-height:1.45;margin:5px 0 9px}
 .image-mask-editor{display:flex;flex-direction:column;gap:8px}
-.mask-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.mask-toolbar label{display:flex;align-items:center;gap:7px;font-size:10px;color:#62675e}
-.mask-toolbar input{width:90px;accent-color:#6d8064}
+.mask-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.mask-toolbar label{display:flex;align-items:center;gap:6px;font-size:10px;color:#62675e;min-width:0}
+.mask-toolbar input{width:74px;max-width:25vw;accent-color:#6d8064}
 .mask-toolbar button{border:1px solid #dedbd2;background:#fffdf9;border-radius:6px;padding:6px 8px;font-size:10px;color:#62675e}
+.mask-toolbar button:disabled{opacity:.4;cursor:not-allowed}
+.mask-history-controls{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .mask-image-frame{position:relative;width:100%;max-height:260px;overflow:hidden;border:1px solid #dedbd2;border-radius:8px;background:#e9e7e0;touch-action:none}
 .mask-image-frame img{display:block;width:100%;height:auto;max-height:260px;object-fit:contain;pointer-events:none}
 .mask-image-frame canvas{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;touch-action:none}
+.mask-brush-cursor{position:absolute;z-index:2;box-sizing:border-box;border:1px solid rgba(255,255,255,.95);border-radius:50%;box-shadow:0 0 0 1px rgba(30,35,28,.85);transform:translate(-50%,-50%);pointer-events:none}
 .image-mask-editor small,.mask-status{font-size:10px;color:#777b72;line-height:1.4}
 .mask-status{margin-top:5px}
 
