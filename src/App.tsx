@@ -92,7 +92,7 @@ export default function App() {
     setSpatialBusy(true); setSpatialVideo(null); setSpatialJob(null); setApiMessage("");
     try {
       const response = await fetch(`${apiBase}/api/spatial/inspatio/jobs`, {
-        method:"POST", headers:{"Content-Type":"application/json"},
+        method:"POST", headers:{"Content-Type":"application/json", ...(apiToken.trim() ? {Authorization: "Bearer " + apiToken.trim()} : {})},
         body:JSON.stringify({sourceImage:photo,trajectory:spatialTrajectory,roomId:roomId || undefined,roomType})
       });
       const initial = await response.json();
