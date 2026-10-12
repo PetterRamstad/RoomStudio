@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from backend.app import app, swarmui_url, _data_url, _image_dimensions, _inpainting_output_dimensions, _is_loopback_client, validate_deployment_configuration
+from backend.routes.roomstudio import decode_image_data_url
 
 client = TestClient(app)
 
