@@ -12,6 +12,7 @@ import argparse
 import base64
 import json
 import mimetypes
+import os
 import sys
 from pathlib import Path
 
@@ -42,7 +43,9 @@ def main() -> int:
     base = args.api_base.rstrip("/")
 
     try:
-        with httpx.Client(timeout=httpx.Timeout(180.0, connect=5.0)) as client:
+        token = os.getenv("ROOMSTUDIO_API_TOKEN", "").strip()
+        headers = {"Authorization": "Bearer " + token} if token else {}
+        with httpx.Client(timeout=httpx.Timeout(180.0, connect=5.0), headers=headers) as client:
             status_response = client.get(base + "/api/vision/status")
             status_response.raise_for_status()
             model_status = status_response.json()
