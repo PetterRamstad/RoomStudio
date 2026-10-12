@@ -49,3 +49,22 @@ def test_workflow_approval_changes_status_without_running_gpu_calls(tmp_path):
     assert approved["status"] == "approved"
     assert approved["approvalRequired"] is True
     assert "generationStarted" not in approved
+
+
+def test_approved_agent_run_can_be_claimed_for_execution_only_once(tmp_path):
+    store = RoomStore(tmp_path / "rooms.sqlite3", tmp_path / "artifacts")
+    room = store.create_room_record(room_type="Living room")
+    store.add_product({
+        "id": "sofa-claim", "name": "Beige sofa", "category": "sofa",
+        "styleTags": ["Scandinavian"], "colorMaterial": ["beige"],
+        "source": "Manual catalog", "dimensionsVerified": False,
+    })
+    workflows = DesignWorkflowService(store)
+    run = workflows.create_replacement_plan(room["id"], "sofa", "sofa-claim", "Replace sofa")
+    workflows.approve(run["id"])
+    first = store.claim_agent_run_for_execution(run["id"], [{"tool": "run_inpainting", "status": "running"}])
+    second = store.claim_agent_run_for_execution(run["id"], [{"tool": "run_inpainting", "status": "running"}])
+
+    assert first is not None
+    assert first["status"] == "executing"
+    assert second is None
