@@ -27,12 +27,33 @@ from backend.services.vision import VisionService
 from backend.routes.roomstudio import router as roomstudio_router, room_store as _room_store
 from backend.services.workflow import REGISTERED_TOOLS
 
+def validate_deployment_configuration() -> None:
+    """Fail closed when a remotely reachable deployment is missing API protection."""
+    mode = os.getenv("ROOMSTUDIO_DEPLOYMENT_MODE", "local").strip().lower()
+    if mode not in {"local", "remote"}:
+        raise RuntimeError("ROOMSTUDIO_DEPLOYMENT_MODE must be either 'local' or 'remote'.")
+
+    if mode == "remote":
+        if not os.getenv("ROOMSTUDIO_API_TOKEN", "").strip():
+            raise RuntimeError(
+                "ROOMSTUDIO_DEPLOYMENT_MODE=remote requires ROOMSTUDIO_API_TOKEN. "
+                "Do not expose the API publicly without authentication."
+            )
+        origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "").split(",") if x.strip()]
+        if not origins or "*" in origins:
+            raise RuntimeError(
+                "Remote mode requires explicit CORS_ORIGINS entries and does not allow '*'. "
+                "CORS is not authentication."
+            )
+
+
 class APIKeyMiddleware(BaseHTTPMiddleware):
-    """Optional bearer-token gate for private-network deployments."""
+    """Apply the configured bearer-token policy to APIs and asset downloads."""
 
     async def dispatch(self, request: Request, call_next):
         expected = os.getenv("ROOMSTUDIO_API_TOKEN", "").strip()
-        if expected and request.method != "OPTIONS":
+        remote_mode = os.getenv("ROOMSTUDIO_DEPLOYMENT_MODE", "local").strip().lower() == "remote"
+        if (expected or remote_mode) and request.method != "OPTIONS":
             authorization = request.headers.get("authorization", "")
             scheme, separator, provided = authorization.partition(" ")
             if (not separator or scheme.lower() != "bearer"
@@ -44,11 +65,42 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
+    """Reject oversized JSON/image requests before FastAPI parses and decodes them."""
+
+    async def dispatch(self, request: Request, call_next):
+        raw_limit = os.getenv("ROOMSTUDIO_MAX_REQUEST_BYTES", str(45 * 1024 * 1024))
+        try:
+            max_bytes = max(1, int(raw_limit))
+        except ValueError:
+            max_bytes = 45 * 1024 * 1024
+        declared_length = request.headers.get("content-length")
+        if declared_length:
+            try:
+                content_length = int(declared_length)
+            except ValueError:
+                return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header."})
+            if content_length < 0:
+                return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header."})
+            if content_length > max_bytes:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": f"Request body exceeds the configured {max_bytes}-byte limit."},
+                )
+        return await call_next(request)
+
+
 app = FastAPI(title="RoomStudio Local API", version="0.4.0")
 origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if x.strip()]
 app.include_router(roomstudio_router)
 app.add_middleware(APIKeyMiddleware)
-app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False, allow_methods=["GET", "POST"], allow_headers=["Content-Type", "Authorization"])
+app.add_middleware(RequestSizeLimitMiddleware)
+app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False, allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["Content-Type", "Authorization"])
+
+
+@app.on_event("startup")
+def _validate_startup_configuration() -> None:
+    validate_deployment_configuration()
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 DEFAULT_SWARMUI_URL = "http://127.0.0.1:7801"
@@ -107,11 +159,28 @@ def _data_url(value: str, field_name: str) -> str:
         raise HTTPException(status_code=400, detail=f"{field_name} must be an image data URL.")
     try:
         header, encoded = value.split(",", 1)
-        base64.b64decode(encoded, validate=True)
+        if ";base64" not in header:
+            raise HTTPException(status_code=400, detail=f"{field_name} must use base64 encoding.")
+        try:
+            max_upload_bytes = max(1, int(os.getenv("ROOMSTUDIO_MAX_UPLOAD_BYTES", str(15 * 1024 * 1024))))
+        except ValueError:
+            max_upload_bytes = 15 * 1024 * 1024
+        # Reject before allocating decoded bytes. Base64 expands binary data by roughly 4/3.
+        if len(encoded) > ((max_upload_bytes + 2) // 3) * 4:
+            raise HTTPException(
+                status_code=413,
+                detail=f"{field_name} exceeds the configured {max_upload_bytes}-byte upload limit.",
+            )
+        decoded = base64.b64decode(encoded, validate=True)
+        if len(decoded) > max_upload_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"{field_name} exceeds the configured {max_upload_bytes}-byte upload limit.",
+            )
+    except HTTPException:
+        raise
     except (ValueError, base64.binascii.Error) as exc:
         raise HTTPException(status_code=400, detail=f"{field_name} is not valid base64 image data.") from exc
-    if ";base64" not in header:
-        raise HTTPException(status_code=400, detail=f"{field_name} must use base64 encoding.")
     return value
 
 
