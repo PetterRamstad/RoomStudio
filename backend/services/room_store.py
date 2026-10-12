@@ -43,7 +43,12 @@ class RoomStore:
     descriptive metadata, so opening a database never needs to load images.
     """
 
-    def __init__(self, db_path: str | Path | None = None, artifact_root: str | Path | None = None):
+    def __init__(
+        self,
+        db_path: str | Path | None = None,
+        artifact_root: str | Path | None = None,
+        recover_interrupted_jobs: bool = False,
+    ):
         self.db_path = Path(
             db_path or os.getenv("ROOMSTUDIO_DB_PATH", str(ROOT / "data" / "roomstudio.sqlite3"))
         ).expanduser().resolve()
@@ -53,6 +58,8 @@ class RoomStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.artifact_root.mkdir(parents=True, exist_ok=True)
         self._initialize()
+        if recover_interrupted_jobs:
+            self.recover_interrupted_jobs()
 
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:
@@ -171,14 +178,19 @@ class RoomStore:
             }
             if "active" not in feedback_columns:
                 conn.execute("ALTER TABLE preference_feedback ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
-            interrupted_at = utc_now()
-            conn.execute(
+ 
+    def recover_interrupted_jobs(self) -> int:
+        """Mark running jobs as interrupted. Call this once when the API process starts."""
+        interrupted_at = utc_now()
+        with self._connection() as conn:
+            cursor = conn.execute(
                 """UPDATE processing_jobs
                    SET state='failed', updated_at=?, finished_at=COALESCE(finished_at, ?),
                        error=COALESCE(error, 'Worker interrupted because API restarted.')
                    WHERE state='running'""",
                 (interrupted_at, interrupted_at),
             )
+            return int(cursor.rowcount)
 
     def create_room_record(self, room_type: str = "Living room") -> dict[str, Any]:
         room_id = str(uuid.uuid4())
