@@ -156,6 +156,7 @@ class RoomStore:
                     profile_id TEXT NOT NULL,
                     shown_product_ids_json TEXT NOT NULL,
                     chosen_product_id TEXT NOT NULL,
+                    feedback_type TEXT NOT NULL DEFAULT 'choose',
                     created_at TEXT NOT NULL,
                     active INTEGER NOT NULL DEFAULT 1
                 );
@@ -178,6 +179,8 @@ class RoomStore:
             }
             if "active" not in feedback_columns:
                 conn.execute("ALTER TABLE preference_feedback ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
+            if "feedback_type" not in feedback_columns:
+                conn.execute("ALTER TABLE preference_feedback ADD COLUMN feedback_type TEXT NOT NULL DEFAULT 'choose'")
  
     def recover_interrupted_jobs(self) -> int:
         """Mark running jobs as interrupted. Call this once when the API process starts."""
@@ -543,9 +546,16 @@ class RoomStore:
             rows = conn.execute(query, params).fetchall()
         return [self._product_dict(row) for row in rows]
 
-    def record_feedback(self, profile_id: str, shown_product_ids: list[str], chosen_product_id: str) -> dict[str, Any]:
+    def record_feedback(
+        self, profile_id: str, shown_product_ids: list[str], chosen_product_id: str,
+        feedback_type: str = "choose",
+    ) -> dict[str, Any]:
         if not profile_id.strip():
             raise ValueError("profileId is required.")
+        if len(profile_id) > 120:
+            raise ValueError("profileId must contain 1 to 120 characters.")
+        if feedback_type not in {"choose", "like", "dislike", "not_interested"}:
+            raise ValueError("feedbackType must be choose, like, dislike, or not_interested.")
         if not shown_product_ids or len(shown_product_ids) > 50 or chosen_product_id not in shown_product_ids:
             raise ValueError("The chosen product must have been shown in this feedback round.")
         if len(set(shown_product_ids)) != len(shown_product_ids):
@@ -556,12 +566,13 @@ class RoomStore:
         feedback_id, now = str(uuid.uuid4()), utc_now()
         with self._connection() as conn:
             conn.execute(
-                """INSERT INTO preference_feedback(id,profile_id,shown_product_ids_json,chosen_product_id,created_at,active)
-                   VALUES(?,?,?,?,?,1)""",
-                (feedback_id, profile_id, _json(shown_product_ids), chosen_product_id, now),
+                """INSERT INTO preference_feedback(
+                       id,profile_id,shown_product_ids_json,chosen_product_id,feedback_type,created_at,active
+                   ) VALUES(?,?,?,?,?,?,1)""",
+                (feedback_id, profile_id, _json(shown_product_ids), chosen_product_id, feedback_type, now),
             )
         return {"id": feedback_id, "profileId": profile_id, "shownProductIds": shown_product_ids,
-                "chosenProductId": chosen_product_id, "createdAt": now}
+                "chosenProductId": chosen_product_id, "feedbackType": feedback_type, "createdAt": now}
 
     def get_feedback(self, profile_id: str, active_only: bool = True) -> list[dict[str, Any]]:
         query = "SELECT * FROM preference_feedback WHERE profile_id=?"
@@ -573,7 +584,9 @@ class RoomStore:
         return [{
             "id": row["id"], "profileId": row["profile_id"],
             "shownProductIds": _read_json(row["shown_product_ids_json"], []),
-            "chosenProductId": row["chosen_product_id"], "createdAt": row["created_at"],
+            "chosenProductId": row["chosen_product_id"],
+            "feedbackType": row["feedback_type"] if "feedback_type" in row.keys() else "choose",
+            "createdAt": row["created_at"],
         } for row in rows]
 
     def deactivate_feedback(self, profile_id: str) -> int:
