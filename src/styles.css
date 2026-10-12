@@ -15,3 +15,35 @@
 .mask-image-frame canvas{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;touch-action:none}
 .image-mask-editor small,.mask-status{font-size:10px;color:#777b72;line-height:1.4}
 .mask-status{margin-top:5px}
+
+
+/* Persistent RoomStudio workflow panel */
+.workflow-panel{border:1px solid #dedbd2;border-radius:12px;background:#fffdf9;padding:13px;margin-top:14px;display:flex;flex-direction:column;gap:11px;color:#33372f}
+.wf-title{display:flex;align-items:center;gap:9px;border-bottom:1px solid #e8e5dc;padding-bottom:10px}
+.wf-title strong{display:block;font-size:13px}
+.wf-title small{display:block;color:#7a7c73;font-size:10px;margin-top:3px}
+.wf-step{border-bottom:1px solid #ece9e2;padding-bottom:11px;display:flex;flex-direction:column;gap:7px}
+.wf-step:last-of-type{border-bottom:0}
+.wf-step-title{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;letter-spacing:.01em}
+.wf-step p,.wf-hint{font-size:10px;line-height:1.45;color:#74776e;margin:0}
+.workflow-panel button{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #d9d7cf;background:#f6f5ef;color:#343930;border-radius:7px;padding:7px 9px;font-size:10px;cursor:pointer}
+.workflow-panel button:disabled{opacity:.48;cursor:not-allowed}
+.workflow-panel input,.workflow-panel select{width:100%;min-width:0;box-sizing:border-box;background:white;border:1px solid #dedbd2;border-radius:6px;padding:7px 8px;font-size:11px;color:#33372f}
+.workflow-panel label{font-size:10px;color:#6b6f65;display:flex;flex-direction:column;gap:5px}
+.wf-product{display:flex;flex-direction:column;gap:3px}
+.wf-product>button{justify-content:flex-start;text-align:left;font-weight:600}
+.wf-product>button.wf-selected{border-color:#7d8b6d;background:#edf0e8}
+.wf-product small,.wf-recommendation small,.wf-agent-run small,.wf-detection span{font-size:10px;color:#77796f;line-height:1.4}
+.wf-add-product{display:flex;flex-direction:column;gap:6px;padding:9px;background:#f8f7f2;border-radius:8px}
+.wf-add-product strong{font-size:10px}
+.wf-two-fields{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.wf-detection{display:flex;align-items:center;justify-content:space-between;gap:6px;border:1px solid #e7e4dc;padding:6px 7px;border-radius:7px}
+.wf-mask{display:flex;align-items:center;gap:9px;font-size:10px;line-height:1.4;color:#77796f}
+.wf-mask img{max-width:92px;max-height:72px;object-fit:contain;border:1px solid #dedbd2;background:#333;border-radius:6px}
+.wf-recommendation{display:flex;flex-direction:column;gap:2px;padding:5px 0;border-bottom:1px dashed #e5e2da}
+.wf-recommendation span{font-size:10px;font-weight:600}
+.wf-agent-run{display:flex;flex-direction:column;gap:5px;background:#f7f6f0;border-radius:7px;padding:8px}
+.wf-agent-run strong{font-size:10px}
+.wf-message,.wf-error{font-size:10px;line-height:1.45;border-radius:7px;padding:8px;overflow-wrap:anywhere}
+.wf-message{background:#edf1e7;color:#46523d}
+.wf-error{background:#f9ece8;color:#9a3428}
