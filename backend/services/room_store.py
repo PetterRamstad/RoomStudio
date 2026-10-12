@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import urlparse
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -384,6 +385,12 @@ class RoomStore:
         required = ("id", "name", "category", "source")
         if any(not str(product.get(key, "")).strip() for key in required):
             raise ValueError("Product id, name, category, and source are required.")
+        for field_name in ("productUrl", "imageUrl"):
+            raw_url = product.get(field_name)
+            if raw_url:
+                parsed_url = urlparse(str(raw_url).strip())
+                if parsed_url.scheme.lower() not in {"http", "https"} or not parsed_url.netloc:
+                    raise ValueError("Product URLs must use HTTP or HTTPS.")
         dimensions = product.get("dimensions") or {}
         price = product.get("price")
         if price is not None and float(price) < 0:
@@ -395,6 +402,8 @@ class RoomStore:
         for name, value in dims.items():
             if value is not None and float(value) <= 0:
                 raise ValueError(f"Product {name} must be positive when supplied.")
+        if product.get("dimensionsVerified") and any(dims[key] is None for key in ("width", "height", "depth")):
+            raise ValueError("All three dimensions are required before marking product dimensions as verified.")
         now = utc_now()
         try:
             with self._connection() as conn:
@@ -564,6 +573,20 @@ class RoomStore:
                               product_id: str | None, prompt: str, settings: dict[str, Any] | None = None) -> dict[str, Any]:
         if self.get_room(room_id) is None:
             raise KeyError("Room was not found.")
+        if source_asset_id is not None:
+            try:
+                self.get_asset_path(room_id, source_asset_id)
+            except KeyError as exc:
+                raise ValueError("Source asset must belong to this room.") from exc
+        if output_asset_id is not None:
+            try:
+                self.get_asset_path(room_id, output_asset_id)
+            except KeyError as exc:
+                raise ValueError("Output asset must belong to this room.") from exc
+        if product_id is not None and self.get_product(product_id) is None:
+            raise ValueError("Product ID must refer to an existing catalog product.")
+        if not prompt.strip():
+            raise ValueError("Design prompt must not be empty.")
         version_id, now = str(uuid.uuid4()), utc_now()
         with self._connection() as conn:
             conn.execute(
