@@ -305,6 +305,34 @@ class VisionService:
             "for a native checkpoint/config pair."
         )
 
+    @staticmethod
+    def _rank_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Sort detections consistently and suppress near-identical same-label boxes."""
+        ranked = sorted(candidates, key=lambda item: (-float(item.get("confidence", 0.0)), str(item.get("label", "")).casefold(), float(item.get("box", {}).get("y1", 0.0)), float(item.get("box", {}).get("x1", 0.0))))
+        kept: list[dict[str, Any]] = []
+        for candidate in ranked:
+            box = candidate.get("box", {})
+            label = str(candidate.get("label", "")).strip().casefold()
+            x1, y1, x2, y2 = (float(box.get(key, 0.0)) for key in ("x1", "y1", "x2", "y2"))
+            if x2 <= x1 or y2 <= y1:
+                continue
+            duplicate = False
+            for prior in kept:
+                if label != str(prior.get("label", "")).strip().casefold():
+                    continue
+                other = prior["box"]
+                ox1, oy1, ox2, oy2 = (float(other[key]) for key in ("x1", "y1", "x2", "y2"))
+                intersection = max(0.0, min(x2, ox2) - max(x1, ox1)) * max(0.0, min(y2, oy2) - max(y1, oy1))
+                union = (x2 - x1) * (y2 - y1) + (ox2 - ox1) * (oy2 - oy1) - intersection
+                if union > 0 and intersection / union >= 0.92:
+                    duplicate = True
+                    break
+            if not duplicate:
+                kept.append(candidate)
+            if len(kept) >= 100:
+                break
+        return kept
+
     def detect(
         self,
         image_path: str | Path,
@@ -375,7 +403,7 @@ class VisionService:
                         "imageHeight": height,
                         "model": self._dino_description,
                     })
-                return candidates
+                return self._rank_candidates(candidates)
 
             assert self._detector_predict is not None and self._load_image is not None
             image_source, image = self._load_image(str(image_path))
@@ -410,7 +438,7 @@ class VisionService:
                     "imageHeight": height,
                     "model": self._dino_description,
                 })
-            return candidates
+            return self._rank_candidates(candidates)
         except VisionNotReady:
             raise
         except Exception as exc:
