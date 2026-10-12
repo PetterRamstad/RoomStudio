@@ -50,4 +50,8 @@ The RTX 4090 is capable hardware for this pipeline, but actual VRAM usage depend
 
 ## Current implementation boundary
 
-RoomStudio does not yet perform Grounding DINO inference or SAM segmentation automatically. The current manual mask editor is a temporary way to test the inpainting workflow while model versions are identified. The generation integration must also be verified against the installed SwarmUI API for image-to-image/inpainting; the documented text-to-image route alone should not be treated as proof that a mask was applied.
+The backend now exposes optional lazy-loaded Grounding DINO detection and SAM2 box-prompt segmentation at `/api/vision/detect` and `/api/vision/segment`. Each call requires a saved room project. Detection responses include candidate bounding boxes and confidence scores; segmentation writes a binary PNG mask as a room asset and returns its confidence/area metadata. The UI displays candidate boxes and a mask preview so the user can review the proposed target.
+
+Configuration/package checks do not prove inference is working. A successful local smoke test with the exact configured model and checkpoint pair is still required. Unsupported SAM2 APIs, missing weights and inference errors return explicit status/errors. Manual mask painting and `POST /api/rooms/{room_id}/masks` remain the fallback; saved masks are validated to ensure their dimensions match the stored source image.
+
+The stored-mask replacement route loads the original normalized room asset and the mask asset from the same room, checks mask ownership and plausible mask coverage, calls the existing SwarmUI inpainting path, and saves an immutable design output/version. The generated image can still differ outside the mask; review it visually and do not claim pixel-perfect preservation.
