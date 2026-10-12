@@ -3,6 +3,7 @@ import { Box, Camera, Check, ChevronDown, Download, ImagePlus, Layers3, LayoutGr
 import ThreeRoom, { Item } from "./ThreeRoom";
 import ImageMaskEditor from "./ImageMaskEditor";
 import RoomStudioWorkflow from "./RoomStudioWorkflow";
+import { ApiRequestError, requestBlob, requestJson, waitFor } from "./api/client";
 
 const initialItems: Item[] = [
   {id:"sofa",name:"Sofa",x:1.0,z:0.7,w:2.2,d:.85,color:"#8f9b8a"},
@@ -40,6 +41,9 @@ export default function App() {
   useEffect(() => () => {
     if (spatialVideo?.startsWith("blob:")) URL.revokeObjectURL(spatialVideo);
   }, [spatialVideo]);
+  useEffect(() => () => {
+    spatialAbortRef.current?.abort();
+  }, []);
   useEffect(() => {
     if (!result) return;
     const timeout = window.setTimeout(() => {
@@ -57,6 +61,7 @@ export default function App() {
   }, [imagePreview]);
   const fileInput = useRef<HTMLInputElement>(null);
   const resultReviewRef = useRef<HTMLElement|null>(null);
+  const spatialAbortRef = useRef<AbortController | null>(null);
   const selectedItem = items.find(i=>i.id===selected) ?? items[0];
   const apiBase = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/,"");
   const validItems = useMemo(()=>items.map(i=>({...i,x:Math.max(0,Math.min(roomWidth-i.w,i.x)),z:Math.max(0,Math.min(roomDepth-i.d,i.z))})),[items,roomWidth,roomDepth]);
@@ -82,66 +87,160 @@ export default function App() {
     if (!apiBase) {
       setStatus("Demo mode");
       setApiMessage("No local API configured. The editor works in demo mode. Set VITE_API_BASE_URL in .env.local, restart Vite, and start the local API.");
-      setResult(null); return;
+      setResult(null);
+      return;
     }
-    setBusy(true); setStatus("Sending design request…"); setApiMessage("");
+    setBusy(true);
+    setStatus("Sending design request…");
+    setApiMessage("");
     try {
-      const response = await fetch(`${apiBase}/api/design/generate`, {
-        method:"POST", headers:{"Content-Type":"application/json", ...(apiToken.trim() ? {Authorization: "Bearer " + apiToken.trim()} : {})},
-        body:JSON.stringify({prompt,style,roomType,dimensions:{width:roomWidth,depth:roomDepth},items:validItems,sourceImage:photo,maskImage,targetFurniture:selectedItem?.name || "furniture"})
-      });
-      if (!response.ok) {
-        let detail = `Backend returned HTTP ${response.status}`;
-        try {
-          const errorBody = await response.json();
-          if (typeof errorBody.detail === "string") detail = errorBody.detail;
-        } catch { /* keep the HTTP status message */ }
-        throw new Error(detail);
-      }
-      const data = await response.json();
+      const data = await requestJson<{
+        imageUrl?: string;
+        imageDataUrl?: string;
+        message?: string;
+      }>(`${apiBase}/api/design/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt, style, roomType,
+          dimensions: { width: roomWidth, depth: roomDepth },
+          items: validItems,
+          sourceImage: photo,
+          maskImage,
+          targetFurniture: selectedItem?.name || "furniture",
+        }),
+      }, apiToken);
       if (data.imageUrl) setResult(data.imageUrl);
       else if (data.imageDataUrl) setResult(data.imageDataUrl);
-      else throw new Error("Response needs imageUrl or imageDataUrl.");
-      setStatus("Design generated"); setApiMessage(data.message || "Generation completed.");
-    } catch(e) { setStatus("Backend connection failed"); setApiMessage(e instanceof Error?e.message:"Could not reach your local backend."); }
-    finally { setBusy(false); }
+      else throw new Error("The API response did not contain imageUrl or imageDataUrl.");
+      setStatus("Design generated");
+      setApiMessage(data.message || "Generation completed.");
+    } catch (error) {
+      setStatus("Backend request failed");
+      setApiMessage(error instanceof Error ? error.message : "Could not reach your local backend.");
+    } finally {
+      setBusy(false);
+    }
   }
-  async function exploreViewpoints() {
-    if (!apiBase) { setApiMessage("Set VITE_API_BASE_URL and start the RoomStudio API to use InSpatio."); return; }
-    if (!photo) { setApiMessage("Upload a room photo before generating viewpoints."); return; }
-    setSpatialBusy(true); setSpatialVideo(null); setSpatialJob(null); setApiMessage("");
+
+  async function waitForSpatialJob(jobId: string, signal: AbortSignal) {
+    const deadline = Date.now() + 30 * 60 * 1000;
+    let consecutiveErrors = 0;
+    while (Date.now() < deadline) {
+      let current: any;
+      try {
+        current = await requestJson<any>(
+          `${apiBase}/api/spatial/inspatio/jobs/${encodeURIComponent(jobId)}`,
+          { signal },
+          apiToken,
+        );
+        consecutiveErrors = 0;
+        setSpatialJob(current);
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") throw error;
+        if (error instanceof ApiRequestError && error.status < 500) throw error;
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= 5) {
+          throw new Error(
+            `Could not reconnect to InSpatio after five attempts. Job ${jobId} is retained and may still be running. Use Resume status polling to reconnect. Details: ${error instanceof Error ? error.message : "network error"}`,
+          );
+        }
+        setApiMessage(`Temporary connection issue while checking job ${jobId}. Retrying (${consecutiveErrors}/5)…`);
+        await waitFor(Math.min(2500 * (2 ** (consecutiveErrors - 1)), 10000), signal);
+        continue;
+      }
+
+      if (current.state !== "queued" && current.state !== "running") return current;
+      await waitFor(2500, signal);
+    }
+    setApiMessage(`Stopped polling after 30 minutes. Job ${jobId} is retained in the backend and may still be running. Resume status polling to reconnect.`);
+    return null;
+  }
+
+  async function finishSpatialResult(current: any, signal: AbortSignal) {
+    if (!current) return;
+    if (current.state !== "completed") {
+      if (current.state === "failed") {
+        throw new Error(current.error || "InSpatio generation failed. Check the backend logs.");
+      }
+      return;
+    }
+    if (typeof current.resultUrl !== "string" || !current.resultUrl) {
+      throw new Error("InSpatio marked the job completed but did not provide a result URL.");
+    }
+    const video = await requestBlob(`${apiBase}${current.resultUrl}`, apiToken, signal);
+    setSpatialVideo(URL.createObjectURL(video));
+    setApiMessage(`Viewpoint video completed in ${current.elapsedSeconds ?? "an unknown amount of time"} seconds.`);
+  }
+
+  async function watchSpatialJob(jobId: string, controller: AbortController) {
     try {
-      const response = await fetch(`${apiBase}/api/spatial/inspatio/jobs`, {
-        method:"POST", headers:{"Content-Type":"application/json", ...(apiToken.trim() ? {Authorization: "Bearer " + apiToken.trim()} : {})},
-        body:JSON.stringify({sourceImage:photo,trajectory:spatialTrajectory,roomId:roomId || undefined,roomType})
-      });
-      const initial = await response.json();
-      if (!response.ok) throw new Error(typeof initial.detail==="string"?initial.detail:`Could not start InSpatio (HTTP ${response.status}).`);
+      const current = await waitForSpatialJob(jobId, controller.signal);
+      await finishSpatialResult(current, controller.signal);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        setApiMessage(`Stopped waiting for InSpatio job ${jobId}. The backend job may continue; its ID is retained so you can resume polling.`);
+      } else {
+        setApiMessage(error instanceof Error ? error.message : "Could not reach the InSpatio worker. The job ID is retained.");
+      }
+    } finally {
+      if (spatialAbortRef.current === controller) spatialAbortRef.current = null;
+      setSpatialBusy(false);
+    }
+  }
+
+  async function exploreViewpoints() {
+    if (!apiBase) {
+      setApiMessage("Set VITE_API_BASE_URL and start the RoomStudio API to use InSpatio.");
+      return;
+    }
+    if (!photo) {
+      setApiMessage("Upload a room photo before generating viewpoints.");
+      return;
+    }
+    spatialAbortRef.current?.abort();
+    const controller = new AbortController();
+    spatialAbortRef.current = controller;
+    setSpatialBusy(true);
+    setSpatialVideo(null);
+    setSpatialJob(null);
+    setApiMessage("");
+    try {
+      const initial = await requestJson<any>(`${apiBase}/api/spatial/inspatio/jobs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sourceImage: photo, trajectory: spatialTrajectory, roomId: roomId || undefined, roomType }),
+        signal: controller.signal,
+      }, apiToken);
       setSpatialJob(initial);
       if (initial.roomId && !roomId) setRoomId(initial.roomId);
-      let current = initial;
-      while (current.state==="queued" || current.state==="running") {
-        await new Promise(resolve=>window.setTimeout(resolve,2500));
-        const statusResponse = await fetch(`${apiBase}/api/spatial/inspatio/jobs/${initial.jobId}`, {headers: apiToken.trim() ? {Authorization: "Bearer " + apiToken.trim()} : {}});
-        current = await statusResponse.json();
-        if (!statusResponse.ok) throw new Error(current.detail || "Could not read InSpatio job status.");
-        setSpatialJob(current);
+      await watchSpatialJob(initial.jobId, controller);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        setApiMessage("Stopped waiting for the InSpatio start request. If the backend accepted the request before cancellation, its job may continue.");
+      } else {
+        setApiMessage(error instanceof Error ? error.message : "Could not start the InSpatio worker.");
       }
-      if (current.state!=="completed") throw new Error(current.error || "InSpatio generation failed. Check the backend logs.");
-      const videoResponse = await fetch(`${apiBase}${current.resultUrl}`, {
-        headers: apiToken.trim() ? {Authorization: "Bearer " + apiToken.trim()} : {},
-      });
-      if (!videoResponse.ok) {
-        const detail = await videoResponse.text();
-        throw new Error(detail || "Could not download the completed InSpatio video.");
-      }
-      const videoBlob = await videoResponse.blob();
-      setSpatialVideo(URL.createObjectURL(videoBlob));
-      setApiMessage(`Viewpoint video completed in ${current.elapsedSeconds ?? "?"} seconds.`);
-    } catch(e) {
-      setApiMessage(e instanceof Error?e.message:"Could not reach the InSpatio worker.");
-    } finally { setSpatialBusy(false); }
+      if (spatialAbortRef.current === controller) spatialAbortRef.current = null;
+      setSpatialBusy(false);
+    }
   }
+
+  async function resumeViewpoints() {
+    const jobId = spatialJob?.jobId;
+    if (!apiBase || typeof jobId !== "string" || !jobId || spatialBusy) return;
+    spatialAbortRef.current?.abort();
+    const controller = new AbortController();
+    spatialAbortRef.current = controller;
+    setSpatialBusy(true);
+    setApiMessage("");
+    await watchSpatialJob(jobId, controller);
+  }
+
+  function cancelSpatialPolling() {
+    spatialAbortRef.current?.abort();
+  }
+
   function downloadPlan() {
     const payload = {version:1,room:{width:roomWidth,depth:roomDepth,height:2.6,type:roomType,style},items:validItems,prompt};
     const url = URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:"application/json"}));
@@ -186,6 +285,8 @@ export default function App() {
           <label className="field-label" htmlFor="inspatio-trajectory">Camera preset</label>
           <div className="select-wrap"><select id="inspatio-trajectory" value={spatialTrajectory} onChange={e=>setSpatialTrajectory(e.target.value as "orbit"|"zoom"|"static")}><option value="orbit">Orbit preview</option><option value="zoom">Zoom preview</option><option value="static">Static preview</option></select><ChevronDown size={15}/></div>
           <button className="generate-btn" onClick={exploreViewpoints} disabled={spatialBusy || !photo}><Camera size={16}/>{spatialBusy?"Generating viewpoints…":"Explore viewpoints"}<span className="local-pill">EXPERIMENTAL</span></button>
+          {spatialBusy && spatialJob?.jobId && <button type="button" className="result-secondary-action" onClick={cancelSpatialPolling}>Stop waiting (job may continue)</button>}
+          {!spatialBusy && spatialJob?.jobId && ["queued", "running"].includes(spatialJob?.state) && <button type="button" className="result-secondary-action" onClick={resumeViewpoints}>Resume status polling for job {spatialJob.jobId}</button>}
           {spatialJob&&<div className="notice">Job {spatialJob.jobId}: {spatialJob.state}{spatialJob.elapsedSeconds!=null?` · ${spatialJob.elapsedSeconds}s`:""}{spatialJob.logTail? <details><summary>Inference log</summary><pre style={{whiteSpace:"pre-wrap",maxHeight:180,overflow:"auto"}}>{spatialJob.logTail}</pre></details>:null}</div>}
           {spatialVideo&&<div style={{marginTop:12}}><video controls playsInline src={spatialVideo} style={{width:"100%",borderRadius:10}}/><a href={spatialVideo} target="_blank" rel="noreferrer">Open video in a new tab</a></div>}
         </div>
