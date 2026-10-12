@@ -79,3 +79,24 @@ def test_running_jobs_are_marked_interrupted_after_store_reopen(tmp_path):
     assert recovered["state"] == "failed"
     assert "API restarted" in recovered["error"]
     assert recovered["finishedAt"] is not None
+
+
+def test_running_agent_workflows_are_failed_after_api_restart(tmp_path):
+    database = tmp_path / "rooms.sqlite3"
+    artifacts = tmp_path / "artifacts"
+    store = RoomStore(database, artifacts)
+    room = store.create_room_record("Living room")
+    run = store.create_agent_run(
+        room_id=room["id"],
+        request={"targetFurniture": "sofa"},
+        events=[{"tool": "run_inpainting", "status": "running"}],
+        status="executing",
+        approval_required=True,
+        approved=True,
+    )
+
+    reopened = RoomStore(database, artifacts, recover_interrupted_jobs=True)
+
+    recovered = reopened.get_agent_run(run["id"])
+    assert recovered["status"] == "failed"
+    assert recovered["approved"] is False
