@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hmac
+import ipaddress
 import os
 from datetime import datetime, timezone
 from io import BytesIO
@@ -47,21 +48,42 @@ def validate_deployment_configuration() -> None:
             )
 
 
+def _is_loopback_client(request: Request) -> bool:
+    """Allow only localhost callers in local mode, even if the server was bound widely."""
+    if request.client is None:
+        return False
+    host = request.client.host
+    # Starlette's in-process test client uses this synthetic peer name.
+    if host == "testclient":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class APIKeyMiddleware(BaseHTTPMiddleware):
     """Apply the configured bearer-token policy to APIs and asset downloads."""
 
     async def dispatch(self, request: Request, call_next):
-        expected = os.getenv("ROOMSTUDIO_API_TOKEN", "").strip()
-        remote_mode = os.getenv("ROOMSTUDIO_DEPLOYMENT_MODE", "local").strip().lower() == "remote"
-        if (expected or remote_mode) and request.method != "OPTIONS":
-            authorization = request.headers.get("authorization", "")
-            scheme, separator, provided = authorization.partition(" ")
-            if (not separator or scheme.lower() != "bearer"
-                    or not hmac.compare_digest(provided.strip(), expected)):
+        if request.method != "OPTIONS":
+            remote_mode = os.getenv("ROOMSTUDIO_DEPLOYMENT_MODE", "local").strip().lower() == "remote"
+            if not remote_mode and not _is_loopback_client(request):
                 return JSONResponse(
-                    status_code=401,
-                    content={"detail": "Missing or invalid API bearer token."},
+                    status_code=403,
+                    content={"detail": "RoomStudio is in local-only mode. Use remote deployment mode with authentication for remote clients."},
                 )
+
+            expected = os.getenv("ROOMSTUDIO_API_TOKEN", "").strip()
+            if expected or remote_mode:
+                authorization = request.headers.get("authorization", "")
+                scheme, separator, provided = authorization.partition(" ")
+                if (not separator or scheme.lower() != "bearer"
+                        or not hmac.compare_digest(provided.strip(), expected)):
+                    return JSONResponse(
+                        status_code=401,
+                        content={"detail": "Missing or invalid API bearer token."},
+                    )
         return await call_next(request)
 
 
