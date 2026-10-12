@@ -10,6 +10,8 @@ REGISTERED_TOOLS = {
     "get_user_preferences",
     "rank_products",
     "preview_replacement",
+    "critic_review",
+    "verify_replacement_inputs",
     "run_inpainting",
     "request_user_approval",
 }
@@ -40,17 +42,40 @@ class DesignWorkflowService:
             )
             if mask_asset is None:
                 raise ValueError("maskAssetId must refer to a segmentation mask owned by this room.")
+        source_asset = room.get("sourceAsset")
+        mask_review = {
+            "maskAssetId": mask_asset_id,
+            "maskOwnedByRoom": bool(mask_asset),
+            "maskMatchesSourceDimensions": bool(
+                mask_asset and source_asset
+                and mask_asset.get("width") == source_asset.get("width")
+                and mask_asset.get("height") == source_asset.get("height")
+            ),
+        }
+        mask_valid = bool(mask_review["maskOwnedByRoom"] and mask_review["maskMatchesSourceDimensions"])
+        risk_notes = [
+            "Image generation can change pixels outside the selected mask; inspect the result.",
+            "Catalog descriptions guide the prompt but do not guarantee exact SKU-level rendering.",
+        ]
+        if not mask_valid:
+            risk_notes.append("Replacement is blocked until a reviewed mask asset matches the stored source image.")
         events = [
-            {"tool": "get_room_state", "status": "completed", "evidence": {"roomId": room_id}},
+            {"tool": "get_room_state", "status": "completed",
+             "evidence": {"roomId": room_id, "sourceAssetId": (source_asset or {}).get("id")}},
             {"tool": "get_user_preferences", "status": "planned", "evidence": {"profileId": "local"}},
             {"tool": "rank_products", "status": "completed",
              "evidence": {"selectedProductId": product_id, "productName": product["name"]}},
-            {"tool": "preview_replacement", "status": "planned" if mask_asset else "blocked",
+            {"tool": "preview_replacement", "status": "planned" if mask_valid else "blocked",
              "evidence": {"targetFurniture": target_furniture, "productId": product_id,
                           "maskAssetId": mask_asset_id,
-                          "reason": None if mask_asset else "Run detection/segmentation and select a reviewed mask before execution."}},
+                          "reason": None if mask_valid else "Run detection/segmentation and select a reviewed mask before execution."}},
+            {"tool": "critic_review", "status": "completed",
+             "evidence": {"risks": risk_notes, "approvalRequired": True}},
+            {"tool": "verify_replacement_inputs", "status": "passed" if mask_valid else "blocked",
+             "evidence": mask_review},
             {"tool": "request_user_approval", "status": "pending",
-             "evidence": {"message": "Approve this plan before any expensive generation is started."}},
+             "evidence": {"message": "Approve this plan before any expensive generation is started.",
+                          "generationBlockedUntilMaskValid": not mask_valid}},
         ]
         # Assert the plan contains only registered tools, not arbitrary executable actions.
         if any(event["tool"] not in REGISTERED_TOOLS for event in events):
