@@ -10,6 +10,8 @@
 
 **Spec:** `docs/ROOMSTUDIO_IMPLEMENTATION_ROADMAP.md`
 
+**Execution evidence:** See `docs/PHASE_IMPLEMENTATION_REPORT.md` for implemented portions, CI evidence, acceptance gaps and local GPU smoke-test requirements.
+
 ## Global constraints
 - Keep model/checkpoint downloads explicit and opt-in.
 - Keep datasets, source images, generated media, credentials and local env files out of Git.
