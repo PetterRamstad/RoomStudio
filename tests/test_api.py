@@ -201,3 +201,57 @@ def test_generation_rejects_mask_with_different_dimensions():
 
     assert exc.value.status_code == 400
     assert "identical dimensions" in exc.value.detail
+
+
+def test_furniture_inpainting_uses_stronger_creativity_and_color_instructions(monkeypatch):
+    import asyncio
+    from backend.app import DesignRequest, _generate_with_swarmui
+
+    monkeypatch.setenv("SWARMUI_INPAINT_CREATIVITY", "0.78")
+    monkeypatch.setenv("SWARMUI_INPAINT_STEPS", "34")
+
+    generated_png = _data_url_for_dimensions(64, 64)
+    captured = {}
+
+    class FakeResponse:
+        def __init__(self, body):
+            self.body = body
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.body
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, url, json=None):
+            if url.endswith("/API/GetNewSession"):
+                return FakeResponse({"session_id": "test-session"})
+            captured.update(json)
+            return FakeResponse({"images": [generated_png]})
+
+    monkeypatch.setattr("backend.app.httpx.AsyncClient", FakeAsyncClient)
+
+    request = DesignRequest(
+        prompt="Replace the sofa with a distinctly dark green contemporary three-seat sofa.",
+        sourceImage=_data_url_for_dimensions(1600, 900),
+        maskImage=_data_url_for_dimensions(1600, 900),
+        targetFurniture="sofa",
+    )
+    result = asyncio.run(_generate_with_swarmui(request))
+
+    assert result["mode"] == "furniture-replacement"
+    assert captured["initimagecreativity"] == 0.78
+    assert captured["steps"] == 34
+    assert "dark green" in captured["prompt"]
+    assert "do not retain the source upholstery color" in captured["prompt"]
+    assert captured["width"] > captured["height"]
