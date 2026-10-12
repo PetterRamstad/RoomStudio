@@ -110,6 +110,7 @@ export default function RoomStudioWorkflow({
   const [newDepthMm, setNewDepthMm] = useState("");
   const [newDimensionsVerified, setNewDimensionsVerified] = useState(false);
   const [detections, setDetections] = useState<Detection[]>([]);
+  const [detectionScope, setDetectionScope] = useState<"all" | "selected">("all");
   const [selectedDetection, setSelectedDetection] = useState<Detection | null>(null);
   const [maskAssetId, setMaskAssetId] = useState("");
   const [maskUrl, setMaskUrl] = useState("");
@@ -310,7 +311,7 @@ export default function RoomStudioWorkflow({
       const result = await requestJson<{ candidates: Detection[]; message: string }>(api("/api/vision/detect"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ roomId, prompt: selectedFurniture.toLowerCase() + " ." }),
+        body: JSON.stringify({ roomId, prompt: detectionScope === "all" ? "sofa . armchair . chair . dining chair . coffee table . side table . dining table . desk . bed . nightstand . dresser . wardrobe . cabinet . bookshelf . shelf . tv stand . ottoman . bench . floor lamp . table lamp . rug . plant ." : selectedFurniture.toLowerCase() + " ." }),
       });
       setDetections(result.candidates);
       setMessage(result.candidates.length
@@ -581,10 +582,20 @@ export default function RoomStudioWorkflow({
 
     <div className="wf-step">
       <div className="wf-step-title"><ScanSearch size={14}/> 2. Detect and segment furniture</div>
-      <p>Uses configured Grounding DINO and SAM2 assets. Check candidates and masks before replacing anything.</p>
+      <p>Uses configured Grounding DINO and SAM2 assets. Detect multiple furniture types together or narrow the scan to the selected 3D-planner item. Check candidates and masks before replacing anything.</p>
+      <label>Detection scope
+        <select value={detectionScope} onChange={(event) => {
+          setDetectionScope(event.target.value as "all" | "selected");
+          setDetections([]); setSelectedDetection(null); setMaskAssetId(""); setMaskUrl("");
+        }} disabled={busy}>
+          <option value="all">All furniture categories</option>
+          <option value="selected">Selected planner item only ({selectedFurniture})</option>
+        </select>
+      </label>
       <button type="button" disabled={!apiBase || !roomId || !sourceImage || busy} onClick={detectFurniture}>
-        <ScanSearch size={14}/>{busy ? "Working…" : "Detect " + selectedFurniture.toLowerCase()}
+        <ScanSearch size={14}/>{busy ? "Working…" : detectionScope === "all" ? "Detect all furniture" : "Detect " + selectedFurniture.toLowerCase()}
       </button>
+      {detections.length > 0 && <small>{detections.length} candidate{detections.length === 1 ? "" : "s"} found. Select Segment on the exact object you want to edit.</small>}
       {detections.map((item) => <div className="wf-detection" key={item.candidateId}>
         <span>{item.label} · {(item.confidence * 100).toFixed(0)}%</span>
         <button type="button" disabled={busy} onClick={() => void segmentFurniture(item)}>Segment</button>
