@@ -325,6 +325,48 @@ class RoomStore:
             row = conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
         return self._asset_dict(row)
 
+    def save_asset_from_file(
+        self, room_id: str, source_path: str | Path, kind: str, mime_type: str,
+        width: int | None = None, height: int | None = None,
+    ) -> dict[str, Any]:
+        """Copy a generated artifact into managed storage without loading it all into memory."""
+        if self.get_room(room_id) is None:
+            raise KeyError("Room was not found.")
+        allowed_extensions = {"image/png": ".png", "image/jpeg": ".jpg", "video/mp4": ".mp4"}
+        if mime_type not in allowed_extensions:
+            raise ValueError("Unsupported artifact MIME type.")
+        source = Path(source_path).expanduser().resolve()
+        if not source.is_file():
+            raise FileNotFoundError("The source artifact file does not exist.")
+        asset_id = str(uuid.uuid4())
+        relative_path = Path("rooms") / room_id / f"{asset_id}{allowed_extensions[mime_type]}"
+        destination = self._artifact_path(relative_path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256()
+        try:
+            with source.open("rb") as input_handle, destination.open("xb") as output_handle:
+                while True:
+                    chunk = input_handle.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+                    output_handle.write(chunk)
+            now = utc_now()
+            with self._connection() as conn:
+                conn.execute(
+                    """INSERT INTO assets(id, room_id, kind, relative_path, mime_type, width, height, sha256, created_at)
+                       VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (asset_id, room_id, kind, relative_path.as_posix(), mime_type, width, height,
+                     digest.hexdigest(), now),
+                )
+                conn.execute("UPDATE rooms SET updated_at = ? WHERE id = ?", (now, room_id))
+        except Exception:
+            destination.unlink(missing_ok=True)
+            raise
+        with self._connection() as conn:
+            row = conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
+        return self._asset_dict(row)
+
     def create_job(self, room_id: str, job_type: str, input_asset_id: str | None = None,
                    metadata: dict[str, Any] | None = None, job_id: str | None = None) -> dict[str, Any]:
         if self.get_room(room_id) is None:
