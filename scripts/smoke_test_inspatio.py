@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import base64
 import mimetypes
+import os
 import json
 import sys
 import time
@@ -40,7 +41,9 @@ def main() -> int:
     started = time.monotonic()
 
     try:
-        with httpx.Client(timeout=httpx.Timeout(60.0, connect=5.0)) as client:
+        token = os.getenv("ROOMSTUDIO_API_TOKEN", "").strip()
+        headers = {"Authorization": "Bearer " + token} if token else {}
+        with httpx.Client(timeout=httpx.Timeout(60.0, connect=5.0), headers=headers) as client:
             status_response = client.get(base + "/api/spatial/inspatio/status")
             status_response.raise_for_status()
             status = status_response.json()
