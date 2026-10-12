@@ -19,6 +19,7 @@ load_dotenv(ROOT / ".env")
 
 from backend.services.inspatio_worker import worker, TRAJECTORIES
 from backend.routes.roomstudio import router as roomstudio_router, room_store as _room_store
+from backend.services.workflow import REGISTERED_TOOLS
 
 app = FastAPI(title="RoomStudio Local API", version="0.4.0")
 origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if x.strip()]
@@ -509,3 +510,72 @@ async def replace_room_furniture(
 async def generate_design(request: DesignRequest) -> dict[str, Any]:
     """Generate a room image or use a user-painted mask to inpaint selected furniture through SwarmUI."""
     return await _generate_with_swarmui(request)
+
+
+@app.post("/api/agent/workflows/{run_id}/execute")
+async def execute_agent_workflow(run_id: str) -> dict[str, Any]:
+    """Execute an approved, registered replacement plan after the user selected a reviewed mask."""
+    store = _room_store()
+    run = store.get_agent_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Agent workflow was not found.")
+    if run["status"] != "approved" or not run["approved"]:
+        raise HTTPException(status_code=409, detail="Approve this design plan before executing it.")
+    if "run_inpainting" not in REGISTERED_TOOLS:
+        raise HTTPException(status_code=500, detail="The inpainting tool is not registered.")
+    request_data = run["request"]
+    mask_asset_id = request_data.get("maskAssetId")
+    if not mask_asset_id:
+        raise HTTPException(
+            status_code=409,
+            detail="This plan has no reviewed mask. Run vision detection/segmentation and prepare a new plan with its mask asset ID.",
+        )
+    room = store.get_room(run["roomId"]) if run.get("roomId") else None
+    if room is None:
+        raise HTTPException(status_code=404, detail="Room was not found.")
+    workflow_events = list(run["events"])
+    workflow_events.append({
+        "tool": "run_inpainting",
+        "status": "running",
+        "evidence": {"roomId": run["roomId"], "maskAssetId": mask_asset_id,
+                     "productId": request_data.get("productId")},
+    })
+    running = store.update_agent_run(run_id, status="executing", approved=True, events=workflow_events)
+    replacement_request = StoredRoomReplacementRequest(
+        maskAssetId=mask_asset_id,
+        productId=request_data["productId"],
+        prompt=request_data["prompt"],
+        targetFurniture=request_data["targetFurniture"],
+        style="Scandinavian",
+        roomType=room["roomType"],
+    )
+    try:
+        result = await _generate_stored_room_replacement(run["roomId"], replacement_request)
+    except HTTPException as exc:
+        workflow_events[-1] = {
+            "tool": "run_inpainting",
+            "status": "failed",
+            "evidence": {"statusCode": exc.status_code, "detail": str(exc.detail)[:500]},
+        }
+        store.update_agent_run(run_id, status="failed", approved=True, events=workflow_events)
+        raise
+    except Exception as exc:
+        workflow_events[-1] = {
+            "tool": "run_inpainting",
+            "status": "failed",
+            "evidence": {"error": f"{type(exc).__name__}: {str(exc)[:500]}"},
+        }
+        store.update_agent_run(run_id, status="failed", approved=True, events=workflow_events)
+        raise HTTPException(status_code=500, detail="The approved replacement workflow failed. Review the recorded workflow status.") from exc
+
+    workflow_events[-1] = {
+        "tool": "run_inpainting",
+        "status": "completed",
+        "evidence": {
+            "outputAssetId": result.get("outputAsset", {}).get("id"),
+            "designVersionId": result.get("designVersion", {}).get("id"),
+            "productId": request_data.get("productId"),
+        },
+    }
+    completed = store.update_agent_run(run_id, status="completed", approved=True, events=workflow_events)
+    return {"workflow": completed, "result": result}
