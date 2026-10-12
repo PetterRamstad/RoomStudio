@@ -544,6 +544,22 @@ class RoomStore:
             )
         return self.get_agent_run(run_id)  # type: ignore[return-value]
 
+    def list_design_versions(self, room_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        if self.get_room(room_id) is None:
+            raise KeyError("Room was not found.")
+        limit = max(1, min(int(limit), 500))
+        with self._connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM design_versions WHERE room_id=? ORDER BY created_at DESC LIMIT ?",
+                (room_id, limit),
+            ).fetchall()
+        return [{
+            "id": row["id"], "roomId": row["room_id"], "sourceAssetId": row["source_asset_id"],
+            "outputAssetId": row["output_asset_id"], "productId": row["product_id"],
+            "prompt": row["prompt"], "settings": _read_json(row["settings_json"], {}),
+            "createdAt": row["created_at"],
+        } for row in rows]
+
     def create_design_version(self, room_id: str, source_asset_id: str | None, output_asset_id: str | None,
                               product_id: str | None, prompt: str, settings: dict[str, Any] | None = None) -> dict[str, Any]:
         if self.get_room(room_id) is None:
