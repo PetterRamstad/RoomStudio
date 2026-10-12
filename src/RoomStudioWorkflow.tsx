@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Bot, Check, Database, ScanSearch, Sparkles, Tag } from "lucide-react";
 
 type Product = {
