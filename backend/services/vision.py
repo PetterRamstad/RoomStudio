@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 from PIL import Image
 
 
@@ -141,6 +140,10 @@ class VisionService:
             raise VisionNotReady(f"Grounding DINO inference failed: {type(exc).__name__}: {exc}") from exc
 
     def segment(self, image_path: str | Path, box: list[float]) -> dict[str, Any]:
+        try:
+            import numpy as np
+        except ImportError as exc:
+            raise VisionNotReady("NumPy is required by the configured SAM2 environment.") from exc
         if len(box) != 4:
             raise ValueError("A segmentation box must contain [x1, y1, x2, y2].")
         with Image.open(image_path) as source:
