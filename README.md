@@ -114,7 +114,7 @@ DINO/SAM packages and checkpoints are optional. Readiness checks do not prove th
 
 ### Preference recommender and bounded design agent
 
-The first recommender is intentionally transparent and content-based. It learns counts for selected style tags, materials/colors and product categories from explicit comparison feedback. It does not train on the room image dataset implicitly. Product dimensions may be left unknown, but must be explicitly verified before they can be treated as verified constraints.
+The first recommender is intentionally transparent and content-based. It learns signed weights for style tags, materials/colors and product categories from explicit comparison feedback. “Prefer this” increases a feature's weight, while “Dislike” and “Not interested” decrease it. Feedback events remain stored separately from the derived vector, and reset deactivates active events without deleting their history. The first five recommendations are reordered deterministically to avoid near-duplicate products when other relevant candidates exist; all ranked candidates remain available after the visible round. This is a simple metadata heuristic, not a learned ranking model. It does not train on the room image dataset implicitly. Product dimensions may be left unknown, but must be explicitly verified before they can be treated as verified constraints.
 
 The design agent currently uses a registered, deterministic tool workflow. It prepares a replacement plan, records a deterministic critic/risk review and an input verifier result, requires user approval, and then atomically claims the workflow before executing the stored-mask inpainting action. Failed/interrupted runs are recorded. It cannot access an arbitrary filesystem path or run shell commands. The agent does not start GPU work merely because a plan is created or approved.
 
@@ -130,7 +130,7 @@ RoomStudio defaults to `ROOMSTUDIO_DEPLOYMENT_MODE=local`: API and asset routes 
 
 The backend calls SwarmUI's native `/API/GetNewSession` and `/API/GenerateText2Image` routes. It passes the source image as `initimage` and the user-painted white-on-black mask as `maskimage`, then fetches the generated image from the returned `View/...` path. No ComfyUI workflow export is required.
 
-**Limitations:** mask-based inpainting is not pixel-perfect. The current implementation uses manual masking; Grounding DINO/SAM2 automatic furniture segmentation, confidence checks, iterative mask refinement, and measurable preservation tests are follow-up work. The local dataset is inventoried, not used for training automatically.
+**Limitations:** mask-based inpainting is not pixel-perfect. Grounding DINO/SAM2 proposals are optional, depend on local model availability, and must be reviewed before use. Manual painting remains available if detection or segmentation fails. The local dataset is inventoried, not used for training automatically.
 
 
 ## Optional spatial-view exploration with InSpatio
@@ -199,6 +199,21 @@ $env:ROOMSTUDIO_API_TOKEN = "<same private token configured in backend .env.loca
 ```
 
 Results default to the ignored `outputs/` directory. The vision script picks the highest-confidence candidate for its first automated segmentation, so review the saved mask before replacement. The InSpatio script polls a persistent job and prints the retry URL on failure. Passing a script is evidence for that particular local model/configuration only, not proof of general quality.
+
+## Inpainting quality regression metrics
+
+Run the CPU-only diagnostic script on a fixed source image, its white-edit/black-preserve mask, and a generated output:
+
+```bash
+python scripts/evaluate_inpainting_quality.py source.jpg mask.png generated.png \
+  --target-color "#006400" \
+  --model "OfficialStableDiffusion/sd_xl_base_1.0" \
+  --seed "unknown" \
+  --prompt "Replace the masked sofa with a distinctly dark green three-seat sofa" \
+  --json-out outputs/evaluation/run-001.json
+```
+
+The report records mask coverage, mean absolute RGB difference and the changed-pixel ratio outside the mask, average RGB in the edited region, optional target-color distance, source/output sizes, and run metadata. If output dimensions differ from the source, the tool resizes the output for metric comparison and marks that fact in the JSON. These measurements can flag regressions, but are not semantic quality scores. Lighting, alignment, shadows, resampling and image-model variation affect the values. Keep the inputs, model/prompt/seed metadata and configuration consistent between runs, and inspect the images visually.
 
 ## Dataset layout
 
