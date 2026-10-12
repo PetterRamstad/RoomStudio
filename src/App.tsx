@@ -34,6 +34,7 @@ export default function App() {
   const [imagePreview,setImagePreview] = useState<{src:string;title:string}|null>(null);
   const [status,setStatus] = useState("Ready to design");
   const [busy,setBusy] = useState(false);
+  const [generationElapsedSeconds,setGenerationElapsedSeconds] = useState(0);
   const [apiMessage,setApiMessage] = useState("");
   const [apiToken,setApiToken] = useState("");
   const [spatialTrajectory,setSpatialTrajectory] = useState<"orbit"|"zoom"|"static">("orbit");
@@ -120,6 +121,11 @@ export default function App() {
       return;
     }
     setBusy(true);
+    setGenerationElapsedSeconds(0);
+    const generationStartedAt = Date.now();
+    const generationTimer = window.setInterval(() => {
+      setGenerationElapsedSeconds(Math.floor((Date.now() - generationStartedAt) / 1000));
+    }, 1000);
     setStatus("Sending design request…");
     setApiMessage("");
     try {
@@ -148,6 +154,8 @@ export default function App() {
       setStatus("Backend request failed");
       setApiMessage(error instanceof Error ? error.message : "Could not reach your local backend.");
     } finally {
+      window.clearInterval(generationTimer);
+      setGenerationElapsedSeconds(Math.floor((Date.now() - generationStartedAt) / 1000));
       setBusy(false);
     }
   }
@@ -279,7 +287,7 @@ export default function App() {
   return <main className={"app-shell workspace-mode-" + activeWorkspace}>
     <header className="topbar">
       <a className="brand" href="#"><span className="brand-mark"><Layers3 size={19}/></span><span>room<span className="brand-light">lab</span></span><span className="beta">LOCAL GPU</span></a>
-      <div className="top-middle"><span className="status-dot"/>{status}</div>
+      <div className="top-middle" role="status" aria-live="polite"><span className="status-dot"/>{status}</div>
       <nav className="workspace-mode-nav" aria-label="Workspace mode">
         <button type="button" aria-pressed={activeWorkspace === "planner"} className={activeWorkspace === "planner" ? "active" : ""} onClick={() => setActiveWorkspace("planner")}><LayoutGrid size={14}/> Planner</button>
         <button type="button" aria-pressed={activeWorkspace === "photo"} className={activeWorkspace === "photo" ? "active" : ""} onClick={() => setActiveWorkspace("photo")}><ImagePlus size={14}/> Furniture editor</button>
@@ -302,10 +310,10 @@ export default function App() {
         <label className="field-label">Design brief</label>
         <textarea className="prompt" rows={4} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe your ideal room..."/>
         <div className="photo-editor-section">
-        <div className="upload-box" onClick={()=>fileInput.current?.click()} role="button" tabIndex={0} onKeyDown={e=>e.key==="Enter"&&fileInput.current?.click()}>
+        <div className="upload-box" onClick={()=>fileInput.current?.click()} role="button" aria-label="Upload a room photo" tabIndex={0} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();fileInput.current?.click();}}}>
           {photo?<img src={photo} alt="Uploaded room reference"/>:<><span className="upload-icon"><ImagePlus size={19}/></span><strong>Upload room photo</strong><small>JPG or PNG · optional reference</small></>}
           <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,application/pdf" hidden onChange={e=>upload(e.target.files?.[0])}/>
-          {photo&&<button className="remove-photo" onClick={e=>{e.stopPropagation();setPhoto(null);setMaskImage(null);setRoomId(null);setResult(null)}}><X size={14}/></button>}
+          {photo&&<button type="button" className="remove-photo" aria-label="Remove uploaded room photo" onClick={e=>{e.stopPropagation();setPhoto(null);setMaskImage(null);setRoomId(null);setResult(null)}}><X size={14}/></button>}
         </div>
         {photo&&<div className="mask-editor-section">
           <label className="field-label">Mark furniture to replace</label>
@@ -325,7 +333,7 @@ export default function App() {
           {spatialVideo&&<div style={{marginTop:12}}><video controls playsInline src={spatialVideo} style={{width:"100%",borderRadius:10}}/><a href={spatialVideo} target="_blank" rel="noreferrer">Open video in a new tab</a></div>}
         </div>
         <RoomStudioWorkflow apiBase={apiBase} apiToken={apiToken} onApiTokenChange={setApiToken} roomId={roomId} onRoomIdChange={setRoomId} sourceImage={photo} manualMaskImage={maskImage} roomType={roomType} selectedFurniture={selectedItem?.name || "furniture"} prompt={prompt} style={style} generatedResult={result} onGeneratedResult={setResult} />
-        <button className="generate-btn" onClick={generate} disabled={busy}><WandSparkles size={17}/>{busy?"Generating…":photo?"Replace marked furniture":"Generate design"}<span className="local-pill">LOCAL</span></button>
+        <button className="generate-btn" onClick={generate} disabled={busy}><WandSparkles size={17}/>{busy?`Generating… ${generationElapsedSeconds}s`:photo?"Replace marked furniture":"Generate design"}<span className="local-pill">LOCAL</span></button>
         <p className="privacy-note"><Check size={13}/> Images are generated by your local SwarmUI instance when connected.</p>
         {apiMessage&&<div className="notice" role="status" aria-live="polite">{apiMessage}</div>}
         <div className="sidebar-bottom"><span className="gpu-indicator"/><div><strong>GPU pipeline</strong><small>{apiBase?"Configured endpoint":"Not connected · demo mode"}</small></div><button className="tiny-icon" aria-label="Connection details" title="Connection details" onClick={()=>setApiMessage("Set VITE_API_BASE_URL in .env.local, start the local API and SwarmUI at http://127.0.0.1:7801. Upload a room photo and paint a mask over the furniture to replace it.")}>ⓘ</button></div>
@@ -336,7 +344,7 @@ export default function App() {
         <div className="canvas-card">
           {tab==="3d"?<ThreeRoom items={validItems} width={roomWidth} depth={roomDepth}/>:<FloorPlan items={validItems} width={roomWidth} depth={roomDepth} selected={selected} onSelect={setSelected} onMove={updateItem}/>}
           <div className="canvas-badge"><span className="live-dot"/>{tab==="3d"?"INTERACTIVE 3D SCENE":"EDITABLE FLOOR PLAN"}</div>
-          <div className="canvas-toolbar"><button onClick={()=>{setRoomWidth(5);setRoomDepth(4)}} title="Reset room dimensions"><RefreshCw size={15}/></button><span className="toolbar-divider"/><button onClick={downloadPlan} title="Export layout"><Download size={15}/></button></div>
+          <div className="canvas-toolbar"><button type="button" onClick={()=>{setRoomWidth(5);setRoomDepth(4)}} aria-label="Reset room dimensions" title="Reset room dimensions"><RefreshCw size={15}/></button><span className="toolbar-divider"/><button type="button" onClick={downloadPlan} aria-label="Export room layout" title="Export layout"><Download size={15}/></button></div>
         </div>
         {activeWorkspace === "photo" && !result && <section className="photo-editor-empty panel-card" aria-labelledby="photo-empty-title">
           <span className="eyebrow">FURNITURE EDITOR</span>
