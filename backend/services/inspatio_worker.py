@@ -132,31 +132,48 @@ class InSpatioWorker:
         python = Path(raw_python).expanduser() if raw_python else None
         template = Path(raw_template).expanduser() if raw_template else None
         configured = bool(raw_root and raw_python and raw_template)
-        ready = bool(
-            root and root.is_dir()
-            and (root / "run_scene_inference.py").is_file()
-            and (root / "pipeline" / "depth_estimation.py").is_file()
-            and python and python.is_file()
-            and template and template.is_dir()
+        required_sources = [
+            root / "run_scene_inference.py" if root else None,
+            root / "pipeline" / "depth_estimation.py" if root else None,
+            root / "configs" / "inference_1.3b.yaml" if root else None,
+        ]
+        missing_sources = [str(path) for path in required_sources if path is not None and not path.is_file()]
+        required_checkpoints = [
+            root / "checkpoints" / "InSpatio-World-1.3B" / "InSpatio-World-1.5-1.3B.safetensors" if root else None,
+            root / "checkpoints" / "Wan2.1-T2V-1.3B" if root else None,
+            root / "checkpoints" / "depth" if root else None,
+        ]
+        missing_checkpoints = [
+            str(path) for path in required_checkpoints
+            if path is not None and not (path.is_file() if path.suffix else path.is_dir())
+        ]
+        template_ready = bool(
+            template and template.is_dir()
             and (template / "scene.json").is_file()
             and (template / "input" / "view_00.png").is_file()
         )
+        python_ready = bool(python and python.is_file())
+        ready = bool(configured and not missing_sources and not missing_checkpoints
+                     and template_ready and python_ready)
         return {
             "configured": configured,
             "ready": ready,
             "state": "ready" if ready else ("not_configured" if not configured else "not_ready"),
             "repositoryRoot": str(root) if root else None,
             "pythonConfigured": bool(raw_python),
+            "pythonExists": python_ready,
             "sceneTemplateConfigured": bool(raw_template),
+            "sceneTemplateReady": template_ready,
+            "missingSourceFiles": missing_sources,
+            "missingCheckpointPaths": missing_checkpoints,
             "queueSize": QUEUE_SIZE,
             "queueDepth": self._queue.qsize(),
             "maxConcurrentJobs": 1,
             "message": (
-                "Ready for a local smoke test. Fresh depth and camera data will be estimated for each image."
+                "Expected sources and checkpoint paths exist. Run a local inference smoke test before relying on output quality."
                 if ready else
-                "Configure INSPATIO_WORLD_ROOT, INSPATIO_WORLD_PYTHON, and INSPATIO_SCENE_TEMPLATE. "
-                "The root must contain run_scene_inference.py and pipeline/depth_estimation.py; "
-                "the template must contain scene.json and input/view_00.png."
+                "Configure INSPATIO_WORLD_ROOT, INSPATIO_WORLD_PYTHON, and INSPATIO_SCENE_TEMPLATE. Check missingSourceFiles and "
+                "missingCheckpointPaths; the template needs scene.json and input/view_00.png."
             ),
         }
 
@@ -309,9 +326,6 @@ class InSpatioWorker:
                 self._queue.task_done()
 
     def _execute(self, job: Job) -> None:
-        root = Path(os.environ["INSPATIO_WORLD_ROOT"]).expanduser().resolve()
-        python = Path(os.environ["INSPATIO_WORLD_PYTHON"]).expanduser().resolve()
-        template = Path(os.environ["INSPATIO_SCENE_TEMPLATE"]).expanduser().resolve()
         job_dir = self.output_root / job.id
         scene_dir = job_dir / "scene"
         started = time.monotonic()
@@ -320,6 +334,9 @@ class InSpatioWorker:
             job.started_at = _now()
         self._persist(job)
         try:
+            root = Path(os.environ["INSPATIO_WORLD_ROOT"]).expanduser().resolve()
+            python = Path(os.environ["INSPATIO_WORLD_PYTHON"]).expanduser().resolve()
+            template = Path(os.environ["INSPATIO_SCENE_TEMPLATE"]).expanduser().resolve()
             shutil.copytree(template, scene_dir)
             source = Path(job.input_artifact)
             target_image = scene_dir / "input" / "view_00.png"
