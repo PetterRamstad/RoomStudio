@@ -110,7 +110,6 @@ class InSpatioWorker:
             and template_path and template_path.is_dir()
             and (template_path / "scene.json").is_file()
             and (template_path / "input" / "view_00.png").is_file()
-            and (template_path / "input" / "target_tcw.txt").is_file()
         )
         return {
             "configured": configured, "ready": ready,
@@ -123,7 +122,7 @@ class InSpatioWorker:
                 "Ready to submit jobs. The scene template must be a valid InSpatio prepared image scene."
                 if ready else
                 "Configure INSPATIO_WORLD_ROOT, INSPATIO_WORLD_PYTHON, and INSPATIO_SCENE_TEMPLATE. "
-                "The template must contain scene.json, input/view_00.png, input/target_tcw.txt, and matching depth metadata."
+                "The template must contain scene.json and input/view_00.png; depth and camera data are generated for each uploaded image."
             ),
         }
 
@@ -201,20 +200,45 @@ class InSpatioWorker:
             )
             # Official runner writes into its own checkout/output folder; copy the result
             # back to the per-job RoomStudio artifact directory once it completes.
-            command = [
-                str(python), str(root / "run_scene_inference.py"),
-                "--scene_dir", str(scene_dir),
-                "--depth_mode", "auto",
-            ]
             env = os.environ.copy()
             env["INSPATIO_INFERENCE_PYTHON"] = str(python)
             env.setdefault("PYTHONUNBUFFERED", "1")
-            process = subprocess.run(
-                command, cwd=str(root), env=env, shell=False,
-                capture_output=True, text=True, timeout=TIMEOUT_SECONDS,
+
+            # Prepare image-matched depth and camera data using InSpatio's own
+            # Depth Anything 3 dependencies before running the scene inference.
+            prep_command = [
+                str(python), str(ROOT / "scripts" / "prepare_inspatio_scene.py"),
+                "--inspatio-root", str(root),
+                "--scene-dir", str(scene_dir),
+                "--trajectory", job.trajectory,
+            ]
+            remaining = max(1.0, TIMEOUT_SECONDS - (time.monotonic() - started))
+            preparation = subprocess.run(
+                prep_command, cwd=str(root), env=env, shell=False,
+                capture_output=True, text=True, timeout=remaining,
                 check=False,
             )
-            log = (process.stdout or "") + "\n" + (process.stderr or "")
+            prep_log = (preparation.stdout or "") + "\n" + (preparation.stderr or "")
+            with self._lock:
+                job.log_tail = prep_log[-12000:]
+            if preparation.returncode != 0:
+                raise RuntimeError(
+                    f"InSpatio depth/camera preparation exited with code {preparation.returncode}. "
+                    "See logTail for details."
+                )
+
+            command = [
+                str(python), str(root / "run_scene_inference.py"),
+                "--scene_dir", str(scene_dir),
+                "--depth_mode", "existing",
+            ]
+            remaining = max(1.0, TIMEOUT_SECONDS - (time.monotonic() - started))
+            process = subprocess.run(
+                command, cwd=str(root), env=env, shell=False,
+                capture_output=True, text=True, timeout=remaining,
+                check=False,
+            )
+            log = prep_log + "\n" + (process.stdout or "") + "\n" + (process.stderr or "")
             with self._lock:
                 job.log_tail = log[-12000:]
             if process.returncode != 0:
