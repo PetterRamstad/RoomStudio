@@ -449,7 +449,7 @@ class RoomStore:
             if value is not None and float(value) <= 0:
                 raise ValueError(f"Product {name} must be positive when supplied.")
         if product.get("dimensionsVerified") and any(dims[key] is None for key in ("width", "height", "depth")):
-            raise ValueError("All three dimensions are required before marking product dimensions as verified.")
+            raise ValueError("all three dimensions are required before marking product dimensions as verified.")
         now = utc_now()
         try:
             with self._connection() as conn:
