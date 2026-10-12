@@ -139,13 +139,13 @@ class InSpatioWorker:
         ]
         missing_sources = [str(path) for path in required_sources if path is not None and not path.is_file()]
         required_checkpoints = [
-            root / "checkpoints" / "InSpatio-World-1.3B" / "InSpatio-World-1.5-1.3B.safetensors" if root else None,
-            root / "checkpoints" / "Wan2.1-T2V-1.3B" if root else None,
-            root / "checkpoints" / "depth" if root else None,
+            (root / "checkpoints" / "InSpatio-World-1.3B" / "InSpatio-World-1.5-1.3B.safetensors", True) if root else (None, True),
+            (root / "checkpoints" / "Wan2.1-T2V-1.3B", False) if root else (None, False),
+            (root / "checkpoints" / "depth", False) if root else (None, False),
         ]
         missing_checkpoints = [
-            str(path) for path in required_checkpoints
-            if path is not None and not (path.is_file() if path.suffix else path.is_dir())
+            str(path) for path, is_file in required_checkpoints
+            if path is not None and not (path.is_file() if is_file else path.is_dir())
         ]
         template_ready = bool(
             template and template.is_dir()
