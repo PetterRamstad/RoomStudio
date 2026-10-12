@@ -1,6 +1,6 @@
 # RoomStudio
 
-Current phased implementation status and remaining validation gates are recorded in [Phase 0–7 implementation report](docs/PHASE_IMPLEMENTATION_REPORT.md).
+Current phased implementation status and remaining validation gates are recorded in [Phase 0–7 implementation report](docs/PHASE_IMPLEMENTATION_REPORT.md). This branch's additions are tracked in [improvement implementation status](docs/IMPROVEMENT_IMPLEMENTATION_STATUS.md), with a [manual regression smoke-test checklist](docs/SMOKE_TEST_CHECKLIST.md).
 
 A local-first AI interior design and 3D room planning workspace. The frontend runs in a browser, while the API and AI inference run on your own PC. Vercel can host the static frontend, but it does not host your local GPU process.
 
@@ -70,6 +70,7 @@ python -m uvicorn backend.app:app --reload --host 127.0.0.1 --port 8000
 
 ## What works
 
+- Separate Planner and Furniture editor workspaces. Switching workspaces preserves the underlying room and editing state.
 - Editable room dimensions and furniture properties
 - Interactive Three.js 3D scene and orbit controls
 - Draggable 2D floor plan
@@ -78,6 +79,9 @@ python -m uvicorn backend.app:app --reload --host 127.0.0.1 --port 8000
 - Backend health and local dataset inventory endpoints
 - Native SwarmUI API integration for text-to-image generation
 - Manual mask painting on an uploaded room photo and SwarmUI inpainting request for targeted furniture replacement
+- Mask Undo/Redo, adjustable overlay opacity, fit-to-view, zoom and pan tools
+- Before/after result reveal, keyboard-accessible image preview, and explicit positive/negative preference feedback
+- CPU-only image quality diagnostic metrics for changes outside the mask and approximate target-color adherence
 - CI checks for frontend build and backend tests
 
 The room is currently assembled from simple geometry. The 3D objects are not yet linked to furniture pixels in an uploaded photo. Manual mask painting is the current bridge between the room photo and the inpainting request.
