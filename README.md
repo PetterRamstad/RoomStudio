@@ -118,7 +118,7 @@ The first recommender is intentionally transparent and content-based. It learns 
 
 The design agent currently uses a registered, deterministic tool workflow. It prepares a replacement plan, records a deterministic critic/risk review and an input verifier result, requires user approval, and then atomically claims the workflow before executing the stored-mask inpainting action. Failed/interrupted runs are recorded. It cannot access an arbitrary filesystem path or run shell commands. The agent does not start GPU work merely because a plan is created or approved.
 
-RoomStudio's local API is unauthenticated by default when `ROOMSTUDIO_API_TOKEN` is unset. For private-network deployments, set a long random token in backend `.env.local`; requests then require `Authorization: Bearer <token>`. Enter that token in the UI's password field for the current browser session. It is not persisted or bundled into the static build. CORS configuration alone is not authentication. Do not expose the API publicly until you have configured auth, a private access layer, and rate limits.
+RoomStudio defaults to `ROOMSTUDIO_DEPLOYMENT_MODE=local`: API and asset routes accept only loopback clients, even if Uvicorn was accidentally bound to a non-local interface. Local mode may optionally use `ROOMSTUDIO_API_TOKEN`. For a remote/private-network deployment, set `ROOMSTUDIO_DEPLOYMENT_MODE=remote`, configure a long random `ROOMSTUDIO_API_TOKEN`, and provide explicit allowed origins in `CORS_ORIGINS`. Remote mode refuses to start without a token or with wildcard CORS. Requests then require `Authorization: Bearer <token>`; enter it in the UI only for the current browser session. It is not persisted or bundled into the static build. CORS is not authentication, and this bearer-token gate is not a substitute for HTTPS, a private access layer, or network-level rate limiting.
 
 ## Furniture replacement workflow
 
@@ -177,7 +177,7 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 
 Copy the generated value to `ROOMSTUDIO_API_TOKEN=...` in the backend `.env.local`. Enter the same value into the RoomStudio UI's password field. The field is held in browser memory only and is cleared on refresh. Never use a `VITE_*` variable for the server token because Vite embeds such values into client assets.
 
-When `ROOMSTUDIO_API_TOKEN` is empty/unset, auth is disabled for local development. This gate is a basic bearer-token control, not a substitute for HTTPS, Cloudflare Access/VPN, rate limits, per-user authorization, audit monitoring, or other deployment hardening.
+For the default local mode, the backend checks that the connecting client uses a loopback address. If a frontend on another device needs to call the API, configure remote mode and secure the endpoint instead of weakening the local-only policy. Remote mode requires a bearer token and explicit `CORS_ORIGINS`. The backend also rejects requests above `ROOMSTUDIO_MAX_REQUEST_BYTES` (default 45 MiB) when a Content-Length header is present, and validates encoded image length before decoding against `ROOMSTUDIO_MAX_UPLOAD_BYTES` (default 15 MiB per image). Request and upload limits are safety bounds, not rate limiting.
 
 ### Opt-in local model smoke tests
 
