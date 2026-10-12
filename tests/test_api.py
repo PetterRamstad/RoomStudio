@@ -4,7 +4,7 @@ from io import BytesIO
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from backend.app import app, swarmui_url, _image_dimensions, _inpainting_output_dimensions
+from backend.app import app, swarmui_url, _data_url, _image_dimensions, _inpainting_output_dimensions, validate_deployment_configuration
 
 client = TestClient(app)
 
@@ -122,6 +122,44 @@ def test_inspatio_retry_endpoint_reuses_requested_job_id(monkeypatch):
     assert response.status_code == 202
     assert response.json()["jobId"] == job_id
     assert response.json()["attempts"] == 2
+
+
+def test_remote_deployment_requires_api_token(monkeypatch):
+    import pytest
+
+    monkeypatch.setenv("ROOMSTUDIO_DEPLOYMENT_MODE", "remote")
+    monkeypatch.delenv("ROOMSTUDIO_API_TOKEN", raising=False)
+    monkeypatch.setenv("CORS_ORIGINS", "https://roomstudio.example")
+
+    with pytest.raises(RuntimeError, match="requires ROOMSTUDIO_API_TOKEN"):
+        validate_deployment_configuration()
+
+
+def test_remote_deployment_rejects_wildcard_cors(monkeypatch):
+    import pytest
+
+    monkeypatch.setenv("ROOMSTUDIO_DEPLOYMENT_MODE", "remote")
+    monkeypatch.setenv("ROOMSTUDIO_API_TOKEN", "test-token")
+    monkeypatch.setenv("CORS_ORIGINS", "*")
+
+    with pytest.raises(RuntimeError, match="does not allow"):
+        validate_deployment_configuration()
+
+
+def test_local_deployment_does_not_require_token(monkeypatch):
+    monkeypatch.setenv("ROOMSTUDIO_DEPLOYMENT_MODE", "local")
+    monkeypatch.delenv("ROOMSTUDIO_API_TOKEN", raising=False)
+    validate_deployment_configuration()
+
+
+def test_data_url_rejects_upload_before_base64_decode(monkeypatch):
+    from fastapi import HTTPException
+    import pytest
+
+    monkeypatch.setenv("ROOMSTUDIO_MAX_UPLOAD_BYTES", "8")
+    with pytest.raises(HTTPException) as exc:
+        _data_url("data:image/png;base64," + ("A" * 1000), "sourceImage")
+    assert exc.value.status_code == 413
 
 
 def test_optional_api_bearer_token_protects_routes(monkeypatch):
