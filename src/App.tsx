@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box, Camera, Check, ChevronDown, Download, ImagePlus, Layers3, LayoutGrid, Move3D, Plus, RefreshCw, Ruler, Sparkles, Upload, WandSparkles, X } from "lucide-react";
 import ThreeRoom, { Item } from "./ThreeRoom";
 import ImageMaskEditor from "./ImageMaskEditor";
@@ -36,6 +36,9 @@ export default function App() {
   const [spatialBusy,setSpatialBusy] = useState(false);
   const [spatialJob,setSpatialJob] = useState<any>(null);
   const [spatialVideo,setSpatialVideo] = useState<string|null>(null);
+  useEffect(() => () => {
+    if (spatialVideo?.startsWith("blob:")) URL.revokeObjectURL(spatialVideo);
+  }, [spatialVideo]);
   const fileInput = useRef<HTMLInputElement>(null);
   const selectedItem = items.find(i=>i.id===selected) ?? items[0];
   const apiBase = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/,"");
@@ -108,7 +111,15 @@ export default function App() {
         setSpatialJob(current);
       }
       if (current.state!=="completed") throw new Error(current.error || "InSpatio generation failed. Check the backend logs.");
-      setSpatialVideo(`${apiBase}${current.resultUrl}`);
+      const videoResponse = await fetch(`${apiBase}${current.resultUrl}`, {
+        headers: apiToken.trim() ? {Authorization: "Bearer " + apiToken.trim()} : {},
+      });
+      if (!videoResponse.ok) {
+        const detail = await videoResponse.text();
+        throw new Error(detail || "Could not download the completed InSpatio video.");
+      }
+      const videoBlob = await videoResponse.blob();
+      setSpatialVideo(URL.createObjectURL(videoBlob));
       setApiMessage(`Viewpoint video completed in ${current.elapsedSeconds ?? "?"} seconds.`);
     } catch(e) {
       setApiMessage(e instanceof Error?e.message:"Could not reach the InSpatio worker.");
