@@ -26,7 +26,8 @@ class DesignWorkflowService:
     def create_replacement_plan(self, room_id: str, target_furniture: str,
                                 product_id: str, prompt: str,
                                 mask_asset_id: str | None = None) -> dict[str, Any]:
-        if self.store.get_room(room_id) is None:
+        room = self.store.get_room(room_id)
+        if room is None:
             raise KeyError("Room was not found.")
         product = self.store.get_product(product_id)
         if product is None or not product.get("enabled", True):
