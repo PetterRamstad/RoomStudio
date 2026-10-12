@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -18,6 +19,7 @@ load_dotenv(ROOT / ".env.local")
 load_dotenv(ROOT / ".env")
 
 from backend.services.inspatio_worker import worker, TRAJECTORIES
+from backend.services.vision import VisionService
 from backend.routes.roomstudio import router as roomstudio_router, room_store as _room_store
 from backend.services.workflow import REGISTERED_TOOLS
 
@@ -291,7 +293,7 @@ def health() -> dict[str, str]:
 @app.get("/api/dependencies/status")
 async def dependency_status() -> dict[str, Any]:
     """Report local dependency reachability without creating sessions or starting inference."""
-    vision = __import__("backend.services.vision", fromlist=["VisionService"]).VisionService.status()
+    vision = VisionService.status()
     spatial = worker.status()
     base = swarmui_url()
     swarm_state: dict[str, Any]
@@ -313,7 +315,7 @@ async def dependency_status() -> dict[str, Any]:
         "swarmui": swarm_state,
         "vision": vision,
         "inspatio": spatial,
-        "checkedAt": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+        "checkedAt": datetime.now(timezone.utc).isoformat(),
         "note": "File/package checks and HTTP reachability are not model inference smoke tests.",
     }
 
