@@ -326,7 +326,7 @@ class RoomStore:
         return self._asset_dict(row)
 
     def create_job(self, room_id: str, job_type: str, input_asset_id: str | None = None,
-                   metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+                   metadata: dict[str, Any] | None = None, job_id: str | None = None) -> dict[str, Any]:
         if self.get_room(room_id) is None:
             raise KeyError("Room was not found.")
         if input_asset_id is not None:
@@ -334,7 +334,11 @@ class RoomStore:
                 self.get_asset_path(room_id, input_asset_id)
             except KeyError as exc:
                 raise ValueError("Input asset must belong to the selected room.") from exc
-        job_id, now = str(uuid.uuid4()), utc_now()
+        job_id, now = (job_id or str(uuid.uuid4())), utc_now()
+        try:
+            job_id = str(uuid.UUID(job_id))
+        except (ValueError, AttributeError) as exc:
+            raise ValueError("Processing job ID must be a UUID.") from exc
         with self._connection() as conn:
             conn.execute(
                 """INSERT INTO processing_jobs(id, room_id, job_type, state, created_at, updated_at,
