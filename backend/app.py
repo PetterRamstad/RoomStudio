@@ -383,8 +383,23 @@ def create_inspatio_job(request: InSpatioJobRequest) -> dict[str, Any]:
 def get_inspatio_job(job_id: str) -> dict[str, Any]:
     job = worker.get(job_id)
     if not job:
-        raise HTTPException(status_code=404, detail="InSpatio job was not found in this API process.")
+        raise HTTPException(status_code=404, detail="InSpatio job was not found in persistent storage.")
     return job.public()
+
+
+@app.post("/api/spatial/inspatio/jobs/{job_id}/retry", status_code=202)
+def retry_inspatio_job(job_id: str) -> dict[str, Any]:
+    """Explicitly retry a failed persisted InSpatio job using its original room asset."""
+    try:
+        return worker.retry(job_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except OverflowError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @app.get("/api/spatial/inspatio/jobs/{job_id}/result")
