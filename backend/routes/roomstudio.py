@@ -39,9 +39,23 @@ def decode_image_data_url(value: str, field_name: str) -> tuple[bytes, str]:
     if mime not in {"image/png", "image/jpeg", "image/webp"} or ";base64" not in header:
         raise HTTPException(status_code=400, detail=f"{field_name} must be a base64 PNG, JPEG, or WebP image.")
     try:
+        max_upload_bytes = max(1, int(os.getenv("ROOMSTUDIO_MAX_UPLOAD_BYTES", str(15 * 1024 * 1024))))
+    except ValueError:
+        max_upload_bytes = 15 * 1024 * 1024
+    if len(encoded) > ((max_upload_bytes + 2) // 3) * 4:
+        raise HTTPException(
+            status_code=413,
+            detail=f"{field_name} exceeds the configured {max_upload_bytes}-byte upload limit.",
+        )
+    try:
         raw = base64.b64decode(encoded, validate=True)
     except (ValueError, binascii.Error) as exc:
         raise HTTPException(status_code=400, detail=f"{field_name} contains invalid base64.") from exc
+    if len(raw) > max_upload_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail=f"{field_name} exceeds the configured {max_upload_bytes}-byte upload limit.",
+        )
     return raw, mime
 
 
