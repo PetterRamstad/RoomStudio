@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Bot, Check, Database, ScanSearch, Sparkles, Tag } from "lucide-react";
+import { requestBlob, requestJson as sharedRequestJson } from "./api/client";
 
 type Product = {
   id: string;
@@ -71,14 +72,7 @@ type Props = {
 };
 
 async function requestJsonRaw<T>(url: string, init?: RequestInit, apiToken = ""): Promise<T> {
-  const headers = new Headers(init?.headers);
-  if (apiToken.trim()) headers.set("Authorization", "Bearer " + apiToken.trim());
-  const response = await fetch(url, { ...init, headers });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(typeof body.detail === "string" ? body.detail : "Request failed (HTTP " + response.status + ").");
-  }
-  return body as T;
+  return sharedRequestJson<T>(url, init, apiToken);
 }
 
 export default function RoomStudioWorkflow({
@@ -138,13 +132,8 @@ export default function RoomStudioWorkflow({
     [],
   );
   const fetchAssetObjectUrl = useCallback(async (path: string) => {
-    const headers = new Headers();
-    if (apiToken.trim()) headers.set("Authorization", "Bearer " + apiToken.trim());
-    const response = await fetch(api(path), { headers });
-    if (!response.ok) {
-      throw new Error("Could not load image asset (HTTP " + response.status + ").");
-    }
-    return URL.createObjectURL(await response.blob());
+    const blob = await requestBlob(api(path), apiToken);
+    return URL.createObjectURL(blob);
   }, [api, apiToken]);
   const comparisonProducts = (recommendations.length ? recommendations : products).slice(0, 5);
 
