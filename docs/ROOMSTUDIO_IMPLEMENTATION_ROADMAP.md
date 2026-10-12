@@ -1,6 +1,6 @@
 # RoomStudio implementation roadmap
 
-> Status: planning baseline for phased implementation. This document is a plan, not a claim that every feature is implemented or validated.
+> Status: planning baseline and acceptance specification. Current implementation progress, test evidence, known gaps and workstation validation steps are tracked in [PHASE_IMPLEMENTATION_REPORT.md](docs/PHASE_IMPLEMENTATION_REPORT.md). This roadmap is not a claim that every feature is completed or validated.
 
 ## Objective
 
