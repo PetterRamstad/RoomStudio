@@ -595,8 +595,37 @@ export default function RoomStudioWorkflow({
       <button type="button" disabled={!apiBase || !roomId || !sourceImage || busy} onClick={detectFurniture}>
         <ScanSearch size={14}/>{busy ? "Working…" : detectionScope === "all" ? "Detect all furniture" : "Detect " + selectedFurniture.toLowerCase()}
       </button>
-      {detections.length > 0 && <small>{detections.length} candidate{detections.length === 1 ? "" : "s"} found. Select Segment on the exact object you want to edit.</small>}
-      {detections.map((item) => <div className="wf-detection" key={item.candidateId}>
+      {detections.length > 0 && <small>{detections.length} candidate{detections.length === 1 ? "" : "s"} found. Select a box to inspect it, then segment only the object you intend to replace.</small>}
+      {sourceImage && detections.length > 0 && <div style={{ position: "relative", width: "100%", lineHeight: 0, margin: "12px 0", borderRadius: 8, overflow: "hidden" }}>
+        <img src={sourceImage} alt="Room photo with detected furniture bounding boxes" style={{ display: "block", width: "100%", height: "auto" }} />
+        {detections.map((item) => {
+          const width = Math.max(1, item.imageWidth);
+          const height = Math.max(1, item.imageHeight);
+          const active = selectedDetection?.candidateId === item.candidateId;
+          return <button
+            key={item.candidateId}
+            type="button"
+            aria-label={`Select ${item.label}, confidence ${Math.round(item.confidence * 100)} percent`}
+            aria-pressed={active}
+            title={`${item.label} · ${Math.round(item.confidence * 100)}%`}
+            onClick={() => setSelectedDetection(item)}
+            disabled={busy}
+            style={{
+              position: "absolute",
+              left: `${item.box.x1 / width * 100}%`,
+              top: `${item.box.y1 / height * 100}%`,
+              width: `${Math.max(0, item.box.x2 - item.box.x1) / width * 100}%`,
+              height: `${Math.max(0, item.box.y2 - item.box.y1) / height * 100}%`,
+              border: active ? "3px solid #f59e0b" : "2px solid #4f8a5b",
+              background: active ? "rgba(245, 158, 11, 0.12)" : "rgba(79, 138, 91, 0.08)",
+              padding: 0,
+              borderRadius: 3,
+              cursor: "pointer",
+            }}
+          />;
+        })}
+      </div>}
+      {detections.map((item) => <div className="wf-detection" key={item.candidateId} style={{ border: selectedDetection?.candidateId === item.candidateId ? "1px solid #4f8a5b" : undefined }}>
         <span>{item.label} · {(item.confidence * 100).toFixed(0)}%</span>
         <button type="button" disabled={busy} onClick={() => void segmentFurniture(item)}>Segment</button>
       </div>)}
