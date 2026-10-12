@@ -288,6 +288,36 @@ def health() -> dict[str, str]:
     return {"status": "ok", "service": "roomstudio-local-api"}
 
 
+@app.get("/api/dependencies/status")
+async def dependency_status() -> dict[str, Any]:
+    """Report local dependency reachability without creating sessions or starting inference."""
+    vision = __import__("backend.services.vision", fromlist=["VisionService"]).VisionService.status()
+    spatial = worker.status()
+    base = swarmui_url()
+    swarm_state: dict[str, Any]
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(3.0, connect=2.0), follow_redirects=True) as client:
+            response = await client.get(base)
+        swarm_state = {
+            "state": "reachable" if response.status_code < 500 else "http_error",
+            "statusCode": response.status_code,
+            "message": "SwarmUI HTTP endpoint responded. This does not prove generation or inpainting works.",
+        }
+    except httpx.HTTPError as exc:
+        swarm_state = {
+            "state": "unreachable",
+            "message": f"Could not reach SwarmUI base URL: {type(exc).__name__}.",
+        }
+    return {
+        "localApi": {"state": "reachable"},
+        "swarmui": swarm_state,
+        "vision": vision,
+        "inspatio": spatial,
+        "checkedAt": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+        "note": "File/package checks and HTTP reachability are not model inference smoke tests.",
+    }
+
+
 @app.get("/api/status")
 def status() -> dict[str, Any]:
     return {
