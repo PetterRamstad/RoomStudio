@@ -27,7 +27,7 @@ def room_store() -> RoomStore:
     artifact_root = str(Path(os.getenv("ROOMSTUDIO_ARTIFACT_ROOT", str(ROOT / "outputs" / "roomstudio"))).expanduser().resolve())
     key = (db_path, artifact_root)
     if _store_cache is None or _store_cache[0] != key:
-        _store_cache = (key, RoomStore(db_path, artifact_root))
+        _store_cache = (key, RoomStore(db_path, artifact_root, recover_interrupted_jobs=True))
     return _store_cache[1]
 
 
