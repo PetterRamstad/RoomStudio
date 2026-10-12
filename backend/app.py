@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hmac
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,8 +10,9 @@ from urllib.parse import urlparse
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Response
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -23,9 +25,27 @@ from backend.services.vision import VisionService
 from backend.routes.roomstudio import router as roomstudio_router, room_store as _room_store
 from backend.services.workflow import REGISTERED_TOOLS
 
+class APIKeyMiddleware(BaseHTTPMiddleware):
+    """Optional bearer-token gate for private-network deployments."""
+
+    async def dispatch(self, request: Request, call_next):
+        expected = os.getenv("ROOMSTUDIO_API_TOKEN", "").strip()
+        if expected and request.method != "OPTIONS":
+            authorization = request.headers.get("authorization", "")
+            scheme, separator, provided = authorization.partition(" ")
+            if (not separator or scheme.lower() != "bearer"
+                    or not hmac.compare_digest(provided.strip(), expected)):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Missing or invalid API bearer token."},
+                )
+        return await call_next(request)
+
+
 app = FastAPI(title="RoomStudio Local API", version="0.4.0")
 origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if x.strip()]
 app.include_router(roomstudio_router)
+app.add_middleware(APIKeyMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False, allow_methods=["GET", "POST"], allow_headers=["Content-Type", "Authorization"])
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
