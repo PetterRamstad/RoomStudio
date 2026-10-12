@@ -9,10 +9,19 @@ function disposeObjectResources(root: THREE.Object3D) {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
   root.traverse((object) => {
-    if (!(object instanceof THREE.Mesh)) return;
-    geometries.add(object.geometry);
-    const list = Array.isArray(object.material) ? object.material : [object.material];
-    list.forEach((material) => materials.add(material));
+    // Include meshes and other renderables such as GridHelper/LineSegments.
+    const renderable = object as THREE.Object3D & {
+      geometry?: THREE.BufferGeometry;
+      material?: THREE.Material | THREE.Material[];
+    };
+    if (renderable.geometry instanceof THREE.BufferGeometry) {
+      geometries.add(renderable.geometry);
+    }
+    const assigned = renderable.material;
+    const list = Array.isArray(assigned) ? assigned : assigned ? [assigned] : [];
+    list.forEach((material) => {
+      if (material instanceof THREE.Material) materials.add(material);
+    });
   });
   geometries.forEach((geometry) => geometry.dispose());
   materials.forEach((material) => material.dispose());
