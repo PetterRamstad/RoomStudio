@@ -80,6 +80,7 @@ class ProductCreateRequest(BaseModel):
 class PreferenceFeedbackRequest(BaseModel):
     shownProductIds: list[str] = Field(min_length=1, max_length=50)
     chosenProductId: str = Field(min_length=1, max_length=120)
+    feedbackType: str = Field(default="choose", pattern=r"^(choose|like|dislike|not_interested)$")
 
 
 class AgentWorkflowRequest(BaseModel):
@@ -287,9 +288,13 @@ def get_catalog_recommendations(
     maxWidthMM: float | None = Query(default=None, gt=0),
     maxDepthMM: float | None = Query(default=None, gt=0),
 ) -> dict[str, Any]:
+    if not profileId.strip() or len(profileId) > 120:
+        raise HTTPException(status_code=400, detail="Profile ID must contain 1 to 120 characters.")
     recommender = PreferenceRecommender(room_store())
-    products = recommender.rank(profileId, category=category, max_price=maxPrice,
-                                max_width_mm=maxWidthMM, max_depth_mm=maxDepthMM)
+    ranked = recommender.rank(profileId, category=category, max_price=maxPrice,
+                               max_width_mm=maxWidthMM, max_depth_mm=maxDepthMM)
+    # The UI displays the first five products. Vary this round without discarding any candidates.
+    products = recommender.diversify_round(ranked, round_size=5)
     return {"profile": recommender.get_profile(profileId), "products": products}
 
 
@@ -304,7 +309,7 @@ def get_preference_profile(profile_id: str) -> dict[str, Any]:
 def record_preference_feedback(profile_id: str, request: PreferenceFeedbackRequest) -> dict[str, Any]:
     try:
         return PreferenceRecommender(room_store()).record_choice(
-            profile_id, request.shownProductIds, request.chosenProductId
+            profile_id, request.shownProductIds, request.chosenProductId, request.feedbackType
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
