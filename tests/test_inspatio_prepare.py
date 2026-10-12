@@ -13,20 +13,20 @@ def test_static_trajectory_keeps_camera_at_original_view():
 
 
 def test_orbit_trajectory_starts_and_ends_at_original_view_and_moves_laterally():
-    trajectory = build_target_trajectory("orbit", frames= nine := 9, target_depth=3.0)
+    trajectory = build_target_trajectory("orbit", frames=9, target_depth=3.0)
 
-    assert trajectory.shape == (nine, 4, 4)
+    assert trajectory.shape == (9, 4, 4)
     assert np.allclose(trajectory[0], np.eye(4), atol=1e-6)
     assert np.allclose(trajectory[-1], np.eye(4), atol=1e-6)
     assert np.ptp(trajectory[:, 0, 3]) > 0.05
 
 
 def test_zoom_trajectory_moves_forward_and_returns_to_source_view():
-    trajectory = build_target_trajectory("zoom", frames= nine := 9, target_depth=3.0)
+    trajectory = build_target_trajectory("zoom", frames=9, target_depth=3.0)
 
     assert np.allclose(trajectory[0], np.eye(4), atol=1e-6)
     assert np.allclose(trajectory[-1], np.eye(4), atol=1e-6)
-    assert trajectory[nine // 2, 2, 3] < -0.1
+    assert trajectory[9 // 2, 2, 3] < -0.1
 
 
 @pytest.mark.parametrize("mode", ["spiral", ""])
