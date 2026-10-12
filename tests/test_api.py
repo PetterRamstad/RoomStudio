@@ -4,7 +4,7 @@ from io import BytesIO
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from backend.app import app, swarmui_url
+from backend.app import app, swarmui_url, _image_dimensions, _inpainting_output_dimensions
 
 client = TestClient(app)
 
@@ -146,3 +146,39 @@ def test_cors_preflight_remains_available_when_api_token_is_enabled(monkeypatch)
 
     assert response.status_code == 200
     assert response.headers.get("access-control-allow-origin") == "http://localhost:5173"
+
+
+def _data_url_for_dimensions(width: int, height: int) -> str:
+    buffer = BytesIO()
+    Image.new("RGB", (width, height), "white").save(buffer, format="PNG")
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    return f"data:image/png;base64,{encoded}"
+
+
+def test_inpainting_dimensions_preserve_landscape_and_portrait_aspect_ratios():
+    for source_width, source_height in ((1600, 900), (900, 1600), (1200, 900), (1024, 1024)):
+        output_width, output_height = _inpainting_output_dimensions(source_width, source_height)
+        source_ratio = source_width / source_height
+        output_ratio = output_width / output_height
+
+        assert output_width % 64 == 0
+        assert output_height % 64 == 0
+        assert output_width <= 1152
+        assert output_height <= 1152
+        assert output_width * output_height <= 1024 * 1024
+        assert abs(output_ratio / source_ratio - 1.0) <= 0.025
+
+
+def test_image_dimensions_reads_valid_image_data_url():
+    data_url = _data_url_for_dimensions(1600, 900)
+    assert _image_dimensions(data_url, "sourceImage") == (1600, 900)
+
+
+def test_image_dimensions_rejects_invalid_image_data_url():
+    import pytest
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as exc:
+        _image_dimensions("data:image/png;base64,YWJj", "sourceImage")
+    assert exc.value.status_code == 400
+    assert "valid image" in exc.value.detail
