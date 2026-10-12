@@ -291,7 +291,7 @@ class InSpatioWorker:
         )
 
     def retry(self, job_id: str) -> dict[str, Any]:
-        """Retry a failed InSpatio job using the same persistent record and source asset."""
+        """Retry a failed InSpatio job using the exact same persisted input asset."""
         if not self.status()["ready"]:
             raise RuntimeError(self.status()["message"])
         store = _room_store()
