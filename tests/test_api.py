@@ -107,3 +107,18 @@ def test_inspatio_job_rejects_unknown_trajectory():
 def test_inspatio_unknown_job_returns_404():
     response = client.get("/api/spatial/inspatio/jobs/00000000-0000-0000-0000-000000000000")
     assert response.status_code == 404
+
+
+def test_inspatio_retry_endpoint_reuses_requested_job_id(monkeypatch):
+    from backend.services.inspatio_worker import worker
+
+    monkeypatch.setattr(worker, "retry", lambda job_id: {
+        "jobId": job_id, "state": "queued", "attempts": 2, "trajectory": "orbit"
+    })
+    job_id = "12345678-1234-5678-1234-567812345678"
+
+    response = client.post(f"/api/spatial/inspatio/jobs/{job_id}/retry")
+
+    assert response.status_code == 202
+    assert response.json()["jobId"] == job_id
+    assert response.json()["attempts"] == 2
