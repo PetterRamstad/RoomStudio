@@ -32,6 +32,7 @@ No local Windows/WSL GPU inference was run from this development environment. Th
 - A mask must belong to the selected room and match the stored source photo's dimensions. Very small/full-frame masks are rejected as likely mistakes.
 - The catalog CSV importer is dry-run by default and only imports new product IDs when passed `--apply`. It validates HTTP/HTTPS URLs, numeric metadata and verified dimensions.
 - The agent does not interpret user prompts as tool permissions and cannot run shell commands or use arbitrary paths. A workflow is not allowed to call inpainting before user approval; execution is atomically claimed to prevent duplicate concurrent GPU calls.
+- Optional `ROOMSTUDIO_API_TOKEN` protects API routes with a constant-time bearer-token check; CORS preflight remains supported. The frontend token is entered at runtime and is never stored in a `VITE_*` variable.
 - InSpatio uses its own configured Python environment. Its single-image preparation creates a fresh depth map and source-camera metadata rather than borrowing depth from a different room-photo template. Spatial input is center-cropped/fitted to 832×480 without stretching. This can crop image edges and should be visible in a production UI.
 - SwarmUI inpainting is separate from InSpatio. Generated results are illustrative unless a real product-fidelity evaluation says otherwise.
 - No model weights, source datasets, personal photos, private credentials, or generated media were added to Git.
