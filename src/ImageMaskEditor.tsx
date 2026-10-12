@@ -5,6 +5,7 @@ type Stroke = { points: Point[]; width: number };
 type CursorPosition = { x: number; y: number } | null;
 type PanPosition = { x: number; y: number };
 type PanStart = { clientX: number; clientY: number; origin: PanPosition };
+type DisplaySize = { width: number; height: number };
 
 type Props = {
   imageDataUrl: string;
@@ -33,12 +34,26 @@ export default function ImageMaskEditor({ imageDataUrl, onMaskChange }: Props) {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<PanPosition>({ x: 0, y: 0 });
   const [interactionMode, setInteractionMode] = useState<"paint" | "pan">("paint");
+  const [displaySize, setDisplaySize] = useState<DisplaySize | null>(null);
 
   useEffect(() => {
     const image = imageRef.current;
     const overlay = overlayRef.current;
     const mask = maskRef.current;
-    if (!image || !overlay || !mask) return;
+    const frame = overlay?.parentElement?.parentElement;
+    const container = frame?.parentElement;
+    if (!image || !overlay || !mask || !frame || !container) return;
+    let observer: ResizeObserver | null = null;
+
+    const fitToView = () => {
+      const maxWidth = Math.max(1, container.clientWidth || frame.clientWidth || image.naturalWidth);
+      const maxHeight = 260;
+      const scale = Math.min(maxWidth / image.naturalWidth, maxHeight / image.naturalHeight);
+      setDisplaySize({
+        width: Math.max(1, Math.round(image.naturalWidth * scale)),
+        height: Math.max(1, Math.round(image.naturalHeight * scale)),
+      });
+    };
 
     const setup = () => {
       overlay.width = mask.width = image.naturalWidth;
@@ -63,12 +78,20 @@ export default function ImageMaskEditor({ imageDataUrl, onMaskChange }: Props) {
       setUndoCount(0);
       setRedoCount(0);
       setCursorPosition(null);
+      fitToView();
+      if (typeof ResizeObserver !== "undefined") {
+        observer = new ResizeObserver(fitToView);
+        observer.observe(container);
+      }
       onMaskChange(null);
     };
 
     if (image.complete && image.naturalWidth) setup();
     else image.addEventListener("load", setup, { once: true });
-    return () => image.removeEventListener("load", setup);
+    return () => {
+      image.removeEventListener("load", setup);
+      observer?.disconnect();
+    };
   }, [imageDataUrl, onMaskChange]);
 
   function point(event: React.PointerEvent<HTMLCanvasElement>) {
@@ -83,11 +106,6 @@ export default function ImageMaskEditor({ imageDataUrl, onMaskChange }: Props) {
       displayX: (event.clientX - rect.left) / zoom,
       displayY: (event.clientY - rect.top) / zoom,
     };
-  }
-
-  function updateCursor(event: React.PointerEvent<HTMLCanvasElement>) {
-    const p = point(event);
-    if (p) setCursorPosition({ x: p.displayX, y: p.displayY });
   }
 
   function drawStroke(
