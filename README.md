@@ -1,5 +1,7 @@
 # RoomStudio
 
+Current phased implementation status and remaining validation gates are recorded in [Phase 0–7 implementation report](docs/PHASE_IMPLEMENTATION_REPORT.md).
+
 A local-first AI interior design and 3D room planning workspace. The frontend runs in a browser, while the API and AI inference run on your own PC. Vercel can host the static frontend, but it does not host your local GPU process.
 
 ## Requirements
