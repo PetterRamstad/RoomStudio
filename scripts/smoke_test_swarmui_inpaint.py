@@ -12,6 +12,7 @@ import base64
 import binascii
 import json
 import mimetypes
+import os
 import sys
 from io import BytesIO
 from pathlib import Path
@@ -95,7 +96,9 @@ def main() -> int:
 
     base = args.api_base.rstrip("/")
     try:
-        with httpx.Client(timeout=httpx.Timeout(900.0, connect=5.0), follow_redirects=False) as client:
+        token = os.getenv("ROOMSTUDIO_API_TOKEN", "").strip()
+        headers = {"Authorization": "Bearer " + token} if token else {}
+        with httpx.Client(timeout=httpx.Timeout(900.0, connect=5.0), follow_redirects=False, headers=headers) as client:
             response = client.post(base + "/api/design/generate", json={
                 "prompt": args.prompt,
                 "style": args.style,
