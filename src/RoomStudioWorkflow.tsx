@@ -6,10 +6,14 @@ type Product = {
   name: string;
   category: string;
   source: string;
+  productUrl: string | null;
+  imageUrl: string | null;
+  attribution: string | null;
+  dimensions: { widthMm: number | null; heightMm: number | null; depthMm: number | null };
+  dimensionsVerified: boolean;
   styleTags: string[];
   colorMaterial: string[];
   price: number | null;
-  dimensionsVerified: boolean;
   score?: number;
   matchReasons?: string[];
 };
@@ -35,200 +39,411 @@ type Props = {
   roomId: string | null;
   onRoomIdChange: (id: string | null) => void;
   sourceImage: string | null;
+  manualMaskImage: string | null;
   roomType: string;
   selectedFurniture: string;
   prompt: string;
   style: string;
   generatedResult: string | null;
+  onGeneratedResult: (imageDataUrl: string) => void;
 };
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(typeof body.detail === "string" ? body.detail : `Request failed (HTTP ${response.status}).`);
+    throw new Error(typeof body.detail === "string" ? body.detail : "Request failed (HTTP " + response.status + ").");
   }
   return body as T;
 }
 
 export default function RoomStudioWorkflow({
-  apiBase, roomId, onRoomIdChange, sourceImage, roomType, selectedFurniture,
-  prompt, style, generatedResult,
+  apiBase,
+  roomId,
+  onRoomIdChange,
+  sourceImage,
+  manualMaskImage,
+  roomType,
+  selectedFurniture,
+  prompt,
+  style,
+  generatedResult,
+  onGeneratedResult,
 }: Props) {
   const [products, setProducts] = useState<Product[]>([]);
   const [recommendations, setRecommendations] = useState<Product[]>([]);
   const [productId, setProductId] = useState("");
+  const [feedbackChoiceId, setFeedbackChoiceId] = useState("");
+  const [preferenceVersion, setPreferenceVersion] = useState(0);
   const [newId, setNewId] = useState("catalog-sofa-1");
   const [newName, setNewName] = useState("Beige linen sofa");
   const [newCategory, setNewCategory] = useState("sofa");
   const [newStyle, setNewStyle] = useState("Scandinavian");
   const [newMaterial, setNewMaterial] = useState("beige, linen, oak");
-  const [newSource, setNewSource] = useState("Manually curated");
+  const [newSource, setNewSource] = useState("");
+  const [newProductUrl, setNewProductUrl] = useState("");
+  const [newImageUrl, setNewImageUrl] = useState("");
+  const [newAttribution, setNewAttribution] = useState("");
+  const [newWidthMm, setNewWidthMm] = useState("");
+  const [newHeightMm, setNewHeightMm] = useState("");
+  const [newDepthMm, setNewDepthMm] = useState("");
+  const [newDimensionsVerified, setNewDimensionsVerified] = useState(false);
   const [detections, setDetections] = useState<Detection[]>([]);
   const [selectedDetection, setSelectedDetection] = useState<Detection | null>(null);
+  const [maskAssetId, setMaskAssetId] = useState("");
   const [maskUrl, setMaskUrl] = useState("");
   const [workflow, setWorkflow] = useState<WorkflowRun | null>(null);
+  const [persistedResultUrl, setPersistedResultUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
-  const api = useCallback((path: string) => `${apiBase.replace(/\/$/, "")}${path}`, [apiBase]);
+  const api = useCallback((path: string) => apiBase.replace(/\/$/, "") + path, [apiBase]);
+  const comparisonProducts = (recommendations.length ? recommendations : products).slice(0, 5);
 
   const loadCatalog = useCallback(async () => {
     if (!apiBase) return;
     try {
-      const result = await requestJson<{ products: Product[] }>(api("/api/catalog/products?limit=200"));
-      setProducts(result.products);
-      const ranked = await requestJson<{ products: Product[] }>(api("/api/catalog/recommendations?profileId=local"));
-      setRecommendations(ranked.products);
-      setProductId((current) => current && result.products.some((product) => product.id === current)
-        ? current : result.products[0]?.id || "");
+      const catalog = await requestJson<{ products: Product[] }>(api("/api/catalog/products?limit=200"));
+      const ranking = await requestJson<{ products: Product[]; profile: { version: number } }>(
+        api("/api/catalog/recommendations?profileId=local")
+      );
+      setProducts(catalog.products);
+      setRecommendations(ranking.products);
+      setPreferenceVersion(ranking.profile.version || 0);
+      setProductId((current) =>
+        current && catalog.products.some((product) => product.id === current)
+          ? current
+          : ranking.products[0]?.id || catalog.products[0]?.id || ""
+      );
+      const shown = ranking.products.slice(0, 5);
+      setFeedbackChoiceId((current) => current && shown.some((product) => product.id === current)
+        ? current
+        : shown[0]?.id || "");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not load the furniture catalog.");
     }
   }, [api, apiBase]);
 
   useEffect(() => { void loadCatalog(); }, [loadCatalog]);
+  useEffect(() => {
+    setMaskAssetId("");
+    setMaskUrl("");
+    setSelectedDetection(null);
+    setDetections([]);
+    setWorkflow(null);
+  }, [roomId, sourceImage]);
 
   async function saveRoom() {
     if (!sourceImage || !apiBase) return;
-    setBusy(true); setError(""); setMessage("");
+    setBusy(true);
+    setError("");
+    setMessage("");
     try {
       const room = await requestJson<{ id: string }>(api("/api/rooms"), {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sourceImage, roomType }),
       });
       onRoomIdChange(room.id);
-      setMessage("Room image saved as a persistent local project.");
+      setMaskAssetId("");
+      setMaskUrl("");
+      setMessage("Room photograph and metadata saved to local persistent storage.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not save the room.");
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveManualMask() {
+    if (!apiBase || !roomId || !manualMaskImage) return;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await requestJson<{ maskAsset: { id: string }; maskUrl: string }>(
+        api("/api/rooms/" + roomId + "/masks"),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ maskImage: manualMaskImage }),
+        }
+      );
+      setMaskAssetId(result.maskAsset.id);
+      setMaskUrl(api(result.maskUrl));
+      setSelectedDetection(null);
+      setMessage("Manual mask saved as a room asset. Review it before generating the replacement.");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not save the manual mask.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function addProduct(event: FormEvent) {
     event.preventDefault();
     if (!apiBase) return;
-    setBusy(true); setError(""); setMessage("");
+    setBusy(true);
+    setError("");
+    setMessage("");
     try {
+      const dimensions: Record<string, number> = {};
+      if (newWidthMm.trim()) dimensions.widthMm = Number(newWidthMm);
+      if (newHeightMm.trim()) dimensions.heightMm = Number(newHeightMm);
+      if (newDepthMm.trim()) dimensions.depthMm = Number(newDepthMm);
+      if (newDimensionsVerified && Object.keys(dimensions).length !== 3) {
+        throw new Error("Enter width, height and depth before marking dimensions verified.");
+      }
       const created = await requestJson<Product>(api("/api/catalog/products"), {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          id: newId.trim(), name: newName.trim(), category: newCategory.trim().toLowerCase(),
-          source: newSource.trim(), styleTags: newStyle.split(",").map((x) => x.trim()).filter(Boolean),
+          id: newId.trim(),
+          name: newName.trim(),
+          category: newCategory.trim().toLowerCase(),
+          source: newSource.trim(),
+          productUrl: newProductUrl.trim() || undefined,
+          imageUrl: newImageUrl.trim() || undefined,
+          attribution: newAttribution.trim() || undefined,
+          styleTags: newStyle.split(",").map((x) => x.trim()).filter(Boolean),
           colorMaterial: newMaterial.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean),
-          dimensions: {}, dimensionsVerified: false,
+          dimensions,
+          dimensionsVerified: newDimensionsVerified,
         }),
       });
       setProductId(created.id);
-      setMessage("Catalog product added. Product dimensions remain unspecified until verified.");
+      setMessage("Catalog item added with source metadata. Dimensions are only treated as verified when you explicitly mark them.");
       await loadCatalog();
+      setProductId(created.id);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not add the product.");
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function detectFurniture() {
     if (!apiBase || !roomId) return;
-    setBusy(true); setError(""); setMessage(""); setDetections([]); setSelectedDetection(null); setMaskUrl("");
+    setBusy(true);
+    setError("");
+    setMessage("");
+    setDetections([]);
+    setSelectedDetection(null);
+    setMaskAssetId("");
+    setMaskUrl("");
     try {
       const result = await requestJson<{ candidates: Detection[]; message: string }>(api("/api/vision/detect"), {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ roomId, prompt: `${selectedFurniture.toLowerCase()} .` }),
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ roomId, prompt: selectedFurniture.toLowerCase() + " ." }),
       });
       setDetections(result.candidates);
-      setMessage(result.candidates.length ? result.message : "No matching furniture was detected. Refine the prompt or use manual masking.");
+      setMessage(result.candidates.length
+        ? result.message
+        : "No furniture matched this prompt. Refine the prompt or use the manual mask editor.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Furniture detection failed.");
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function segmentFurniture(detection: Detection) {
     if (!apiBase || !roomId) return;
-    setBusy(true); setError(""); setMessage("");
+    setBusy(true);
+    setError("");
+    setMessage("");
     try {
-      const result = await requestJson<{ maskUrl: string; confidence: number; areaRatio: number }>(api("/api/vision/segment"), {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ roomId, box: [detection.box.x1, detection.box.y1, detection.box.x2, detection.box.y2] }),
+      const result = await requestJson<{
+        maskAsset: { id: string };
+        maskUrl: string;
+        confidence: number;
+        areaRatio: number;
+      }>(api("/api/vision/segment"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          roomId,
+          box: [detection.box.x1, detection.box.y1, detection.box.x2, detection.box.y2],
+        }),
       });
       setSelectedDetection(detection);
+      setMaskAssetId(result.maskAsset.id);
       setMaskUrl(api(result.maskUrl));
-      setMessage(`Segmentation created (confidence ${result.confidence.toFixed(2)}). Review the mask before replacement.`);
+      setMessage("Segmentation created (confidence " + result.confidence.toFixed(2) +
+        "). Check the mask preview. It is not used until you click a replacement action.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Segmentation failed.");
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function submitPreference() {
-    if (!apiBase || !productId) return;
-    const shown = products.slice(0, 5).map((item) => item.id);
-    if (!shown.includes(productId)) {
-      setError("Choose one of the first five catalog products shown in this round.");
+    if (!apiBase || !feedbackChoiceId) return;
+    const shownProductIds = comparisonProducts.map((item) => item.id);
+    if (!shownProductIds.includes(feedbackChoiceId)) {
+      setError("Select an item from the current comparison round first.");
       return;
     }
-    setBusy(true); setError(""); setMessage("");
+    setBusy(true);
+    setError("");
+    setMessage("");
     try {
-      await requestJson(api(`/api/preferences/local/feedback`), {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ shownProductIds: shown, chosenProductId: productId }),
+      await requestJson(api("/api/preferences/local/feedback"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shownProductIds, chosenProductId: feedbackChoiceId }),
       });
       await loadCatalog();
-      setMessage("Preference recorded. The recommendation ranking has been updated.");
+      setMessage("Feedback saved. The next comparison round uses the updated preference ranking.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not save feedback.");
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function replaceSelectedFurniture() {
+    if (!apiBase || !roomId || !maskAssetId || !productId) return;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await requestJson<{
+        imageDataUrl: string;
+        message: string;
+        designVersion: { id: string };
+      }>(api("/api/rooms/" + roomId + "/replace"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          maskAssetId,
+          productId,
+          prompt,
+          style,
+          roomType,
+          targetFurniture: selectedFurniture,
+          dimensions: {},
+        }),
+      });
+      onGeneratedResult(result.imageDataUrl);
+      setPersistedResultUrl(result.imageDataUrl);
+      setMessage("Replacement created and saved as a new design version. The original photo remains unchanged.");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Furniture replacement failed.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function createWorkflow() {
-    if (!apiBase || !roomId || !productId) return;
-    setBusy(true); setError(""); setMessage("");
+    if (!apiBase || !roomId || !productId || !maskAssetId) return;
+    setBusy(true);
+    setError("");
+    setMessage("");
     try {
       const result = await requestJson<WorkflowRun>(api("/api/agent/workflows"), {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ roomId, targetFurniture: selectedFurniture, productId, prompt }),
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          roomId,
+          targetFurniture: selectedFurniture,
+          productId,
+          maskAssetId,
+          prompt,
+        }),
       });
       setWorkflow(result);
-      setMessage("The agent prepared a plan. No generation starts before you approve it.");
+      setMessage("The bounded design workflow has prepared a plan. No generation starts before approval.");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not create the plan.");
-    } finally { setBusy(false); }
+      setError(caught instanceof Error ? caught.message : "Could not create the design plan.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function approveWorkflow() {
     if (!apiBase || !workflow) return;
-    setBusy(true); setError(""); setMessage("");
+    setBusy(true);
+    setError("");
+    setMessage("");
     try {
-      const result = await requestJson<WorkflowRun>(api(`/api/agent/workflows/${workflow.id}/approve`), { method: "POST" });
+      const result = await requestJson<WorkflowRun>(api("/api/agent/workflows/" + workflow.id + "/approve"), {
+        method: "POST",
+      });
       setWorkflow(result);
-      setMessage("Plan approved. This only records approval; use the explicit replacement action to run generation.");
+      setMessage("Plan approved. Execution remains a separate explicit action.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not approve the plan.");
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function executeWorkflow() {
+    if (!apiBase || !workflow || workflow.status !== "approved") return;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await requestJson<{ workflow: WorkflowRun; result: { imageDataUrl: string } }>(
+        api("/api/agent/workflows/" + workflow.id + "/execute"),
+        { method: "POST" }
+      );
+      setWorkflow(result.workflow);
+      onGeneratedResult(result.result.imageDataUrl);
+      setPersistedResultUrl(result.result.imageDataUrl);
+      setMessage("Approved agent workflow completed and saved its design version.");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Agent workflow execution failed.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function saveGeneratedVersion() {
     if (!apiBase || !roomId || !generatedResult) return;
-    setBusy(true); setError(""); setMessage("");
+    if (generatedResult === persistedResultUrl) {
+      setMessage("This result has already been saved as a design version.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setMessage("");
     try {
-      const room = await requestJson<{ sourceAsset?: { id: string } }>(api(`/api/rooms/${roomId}`));
-      await requestJson(api(`/api/rooms/${roomId}/design-versions`), {
-        method: "POST", headers: { "Content-Type": "application/json" },
+      const room = await requestJson<{ sourceAsset?: { id: string } }>(api("/api/rooms/" + roomId));
+      await requestJson(api("/api/rooms/" + roomId + "/design-versions"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          outputImage: generatedResult, prompt, sourceAssetId: room.sourceAsset?.id,
-          productId: productId || undefined, settings: { style, roomType },
+          outputImage: generatedResult,
+          prompt,
+          sourceAssetId: room.sourceAsset?.id,
+          productId: productId || undefined,
+          settings: { style, roomType },
         }),
       });
-      setMessage("Generated image saved as a new design version. The source image remains unchanged.");
+      setPersistedResultUrl(generatedResult);
+      setMessage("Generated result saved as a version. The original source remains unchanged.");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not save design version.");
-    } finally { setBusy(false); }
+      setError(caught instanceof Error ? caught.message : "Could not save the design version.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return <section className="workflow-panel">
-    <div className="wf-title"><Database size={16}/><div><strong>Room workflow</strong><small>Persistence · vision · catalog · preferences · agent</small></div></div>
-    {!apiBase && <p className="wf-hint">Set VITE_API_BASE_URL and start the local API to use the project workflow.</p>}
+    <div className="wf-title">
+      <Database size={16}/>
+      <div><strong>Room workflow</strong><small>Persistence · vision · catalog · preferences · agent</small></div>
+    </div>
+    {!apiBase && <p className="wf-hint">Set VITE_API_BASE_URL and start the local API to use project persistence and model tools.</p>}
+
     <div className="wf-step">
       <div className="wf-step-title">1. Save room project</div>
-      <p>{roomId ? `Saved room ID: ${roomId}` : "Save the uploaded photograph and metadata to the local project store."}</p>
+      <p>{roomId ? "Saved room ID: " + roomId : "Save the uploaded photograph and metadata to local persistent storage."}</p>
       <button type="button" disabled={!apiBase || !sourceImage || Boolean(roomId) || busy} onClick={saveRoom}>
         <Database size={14}/>{roomId ? "Room saved" : "Save room locally"}
       </button>
@@ -236,65 +451,108 @@ export default function RoomStudioWorkflow({
 
     <div className="wf-step">
       <div className="wf-step-title"><ScanSearch size={14}/> 2. Detect and segment furniture</div>
-      <p>Uses configured Grounding DINO and SAM2 assets. Proposed masks require user review.</p>
+      <p>Uses configured Grounding DINO and SAM2 assets. Check candidates and masks before replacing anything.</p>
       <button type="button" disabled={!apiBase || !roomId || !sourceImage || busy} onClick={detectFurniture}>
-        <ScanSearch size={14}/>{busy ? "Working…" : `Detect ${selectedFurniture.toLowerCase()}`}
+        <ScanSearch size={14}/>{busy ? "Working…" : "Detect " + selectedFurniture.toLowerCase()}
       </button>
       {detections.map((item) => <div className="wf-detection" key={item.candidateId}>
         <span>{item.label} · {(item.confidence * 100).toFixed(0)}%</span>
         <button type="button" disabled={busy} onClick={() => void segmentFurniture(item)}>Segment</button>
       </div>)}
-      {maskUrl && <div className="wf-mask"><img src={maskUrl} alt="Proposed binary furniture mask"/><span>Review this mask before using it. Manual masking remains available above.</span></div>}
+      {maskUrl && <div className="wf-mask">
+        <img src={maskUrl} alt="Proposed binary furniture mask"/>
+        <span>Reviewed mask preview. Black pixels are preserved and white pixels are edited.</span>
+      </div>}
       {selectedDetection && <small>Selected box: {Math.round(selectedDetection.box.x1)}, {Math.round(selectedDetection.box.y1)} to {Math.round(selectedDetection.box.x2)}, {Math.round(selectedDetection.box.y2)}</small>}
+      {roomId && manualMaskImage && <button type="button" disabled={busy} onClick={saveManualMask}>
+        <Check size={14}/>Save current manual mask for replacement
+      </button>}
+      {maskAssetId && <small>Selected mask asset: {maskAssetId}</small>}
     </div>
 
     <div className="wf-step">
       <div className="wf-step-title"><Tag size={14}/> 3. Furniture catalog</div>
-      <label>Product to use<select value={productId} onChange={(event) => setProductId(event.target.value)}>
-        <option value="">Select a catalog product</option>
-        {products.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.category})</option>)}
-      </select></label>
+      <label>Replacement product
+        <select value={productId} onChange={(event) => setProductId(event.target.value)}>
+          <option value="">Select a catalog product</option>
+          {products.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.category})</option>)}
+        </select>
+      </label>
       {products.slice(0, 5).map((item) => <div className="wf-product" key={item.id}>
-        <button type="button" className={productId === item.id ? "wf-selected" : ""} onClick={() => setProductId(item.id)}>{item.name}</button>
-        <small>{item.styleTags.join(", ") || "No style tags"} · {item.dimensionsVerified ? "dimensions verified" : "dimensions unverified"}</small>
+        <div className="wf-product-row">
+          {item.imageUrl && <img src={item.imageUrl} alt="" className="wf-product-image"/>}
+          <div>
+            <button type="button" className={productId === item.id ? "wf-selected" : ""} onClick={() => setProductId(item.id)}>{item.name}</button>
+            <small>{item.styleTags.join(", ") || "No style tags"} · {item.dimensionsVerified ? "dimensions verified" : "dimensions unverified"}</small>
+            {item.productUrl && <a href={item.productUrl} target="_blank" rel="noreferrer">Open product source</a>}
+          </div>
+        </div>
       </div>)}
       <form className="wf-add-product" onSubmit={addProduct}>
-        <strong>Add a sourced catalog item</strong>
+        <strong>Add a catalog item with source information</strong>
         <input value={newId} onChange={(e) => setNewId(e.target.value)} placeholder="Unique product ID" required/>
         <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Product name" required/>
         <div className="wf-two-fields">
           <input value={newCategory} onChange={(e) => setNewCategory(e.target.value)} placeholder="Category" required/>
-          <input value={newSource} onChange={(e) => setNewSource(e.target.value)} placeholder="Source" required/>
+          <input value={newSource} onChange={(e) => setNewSource(e.target.value)} placeholder="Brand/store/source" required/>
         </div>
+        <input value={newProductUrl} onChange={(e) => setNewProductUrl(e.target.value)} placeholder="Product URL (https://…)"/>
+        <input value={newImageUrl} onChange={(e) => setNewImageUrl(e.target.value)} placeholder="Product image URL (optional)"/>
+        <input value={newAttribution} onChange={(e) => setNewAttribution(e.target.value)} placeholder="Image attribution / license"/>
         <input value={newStyle} onChange={(e) => setNewStyle(e.target.value)} placeholder="Style tags, comma separated"/>
         <input value={newMaterial} onChange={(e) => setNewMaterial(e.target.value)} placeholder="Colors/materials, comma separated"/>
+        <div className="wf-three-fields">
+          <input inputMode="decimal" value={newWidthMm} onChange={(e) => setNewWidthMm(e.target.value)} placeholder="Width mm"/>
+          <input inputMode="decimal" value={newHeightMm} onChange={(e) => setNewHeightMm(e.target.value)} placeholder="Height mm"/>
+          <input inputMode="decimal" value={newDepthMm} onChange={(e) => setNewDepthMm(e.target.value)} placeholder="Depth mm"/>
+        </div>
+        <label className="wf-inline-check">
+          <input type="checkbox" checked={newDimensionsVerified} onChange={(e) => setNewDimensionsVerified(e.target.checked)}/>
+          Dimensions are verified from the product source
+        </label>
         <button type="submit" disabled={!apiBase || busy}>Add product</button>
       </form>
+      <button type="button" disabled={!apiBase || !roomId || !maskAssetId || !productId || busy} onClick={replaceSelectedFurniture}>
+        <Sparkles size={14}/>Replace selected furniture and save version
+      </button>
+      <small>SDXL uses catalog metadata as text guidance. Exact SKU-level visual fidelity is not guaranteed unless separately evaluated.</small>
     </div>
 
     <div className="wf-step">
       <div className="wf-step-title"><Sparkles size={14}/> 4. Preference feedback</div>
-      <p>Choose a product from the current first-five comparison round to update the transparent preference vector.</p>
-      <button type="button" disabled={!apiBase || !productId || products.length < 2 || busy} onClick={submitPreference}>I prefer selected item</button>
+      <p>Round {preferenceVersion + 1}: choose the product you prefer from the current comparison set.</p>
+      {comparisonProducts.map((item) => <button
+        type="button"
+        key={item.id}
+        className={"wf-comparison-choice" + (feedbackChoiceId === item.id ? " wf-selected" : "")}
+        onClick={() => setFeedbackChoiceId(item.id)}
+      >
+        <span>{item.name}</span>
+        <small>{item.matchReasons?.slice(0, 2).join("; ") || item.styleTags.join(", ") || item.category}</small>
+      </button>)}
+      <button type="button" disabled={!apiBase || !feedbackChoiceId || comparisonProducts.length < 2 || busy} onClick={submitPreference}>
+        I prefer this item
+      </button>
       {recommendations.slice(0, 3).map((item) => <div className="wf-recommendation" key={item.id}>
-        <span>{item.name}</span><small>Score {item.score ?? 0}{item.matchReasons?.length ? ` · ${item.matchReasons.join("; ")}` : ""}</small>
+        <span>{item.name}</span><small>Score {item.score ?? 0}{item.matchReasons?.length ? " · " + item.matchReasons.join("; ") : ""}</small>
       </div>)}
     </div>
 
     <div className="wf-step">
-      <div className="wf-step-title"><Bot size={14}/> 5. Design agent plan</div>
-      <p>The bounded agent uses registered tools and records a plan. Approval does not itself start GPU work.</p>
-      <button type="button" disabled={!apiBase || !roomId || !productId || busy} onClick={createWorkflow}>Prepare replacement plan</button>
+      <div className="wf-step-title"><Bot size={14}/> 5. Design agent</div>
+      <p>The bounded agent records tool steps and requires approval before calling the replacement service.</p>
+      <button type="button" disabled={!apiBase || !roomId || !productId || !maskAssetId || busy} onClick={createWorkflow}>Prepare replacement plan</button>
       {workflow && <div className="wf-agent-run">
         <strong>Plan status: {workflow.status}</strong>
-        {workflow.events.map((event, index) => <small key={`${event.tool}-${index}`}>{event.tool}: {event.status}</small>)}
-        {workflow.status === "awaiting_approval" && <button type="button" disabled={busy} onClick={approveWorkflow}><Check size={14}/> Approve plan</button>}
+        {workflow.events.map((event, index) => <small key={event.tool + "-" + index}>{event.tool}: {event.status}</small>)}
+        {workflow.status === "awaiting_approval" && <button type="button" disabled={busy} onClick={approveWorkflow}><Check size={14}/>Approve plan</button>}
+        {workflow.status === "approved" && <button type="button" disabled={busy} onClick={executeWorkflow}><Bot size={14}/>Execute approved plan</button>}
       </div>}
     </div>
 
     {generatedResult && roomId && <div className="wf-step">
-      <div className="wf-step-title">6. Save design version</div>
-      <p>Store this generated result alongside the room, selected product and prompt.</p>
+      <div className="wf-step-title">6. Design version history</div>
+      <p>Replacement actions already save a version. Use this action to save an image generated through the separate manual generation control.</p>
       <button type="button" disabled={busy} onClick={saveGeneratedVersion}>Save generated version</button>
     </div>}
     {message && <div className="wf-message">{message}</div>}
