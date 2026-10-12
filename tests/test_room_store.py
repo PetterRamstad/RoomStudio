@@ -33,11 +33,14 @@ def test_ingest_room_rejects_invalid_image_bytes(tmp_path):
 
 
 def test_ingest_room_rejects_oversized_image_payload(tmp_path, monkeypatch):
-    monkeypatch.setenv("ROOMSTUDIO_MAX_UPLOAD_BYTES", "8")
+    monkeypatch.setenv("ROOMSTUDIO_MAX_UPLOAD_BYTES", "1024")
     store = RoomStore(tmp_path / "rooms.sqlite3", tmp_path / "artifacts")
+    noisy = BytesIO()
+    Image.effect_noise((128, 128), 100).convert("RGB").save(noisy, format="PNG")
+    assert len(noisy.getvalue()) > 1024
 
     with pytest.raises(ValueError, match="upload limit"):
-        store.ingest_room(png_bytes(), room_type="Living room")
+        store.ingest_room(noisy.getvalue(), room_type="Living room")
 
 
 def test_asset_lookup_does_not_allow_other_room_asset(tmp_path):
