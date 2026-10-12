@@ -182,3 +182,22 @@ def test_image_dimensions_rejects_invalid_image_data_url():
         _image_dimensions("data:image/png;base64,YWJj", "sourceImage")
     assert exc.value.status_code == 400
     assert "valid image" in exc.value.detail
+
+
+def test_generation_rejects_mask_with_different_dimensions():
+    import asyncio
+    import pytest
+    from fastapi import HTTPException
+    from backend.app import DesignRequest, _generate_with_swarmui
+
+    request = DesignRequest(
+        prompt="Replace the selected sofa with a green sofa.",
+        sourceImage=_data_url_for_dimensions(1600, 900),
+        maskImage=_data_url_for_dimensions(1600, 800),
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(_generate_with_swarmui(request))
+
+    assert exc.value.status_code == 400
+    assert "identical dimensions" in exc.value.detail
