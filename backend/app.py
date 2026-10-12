@@ -13,13 +13,15 @@ from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from backend.services.inspatio_worker import worker, TRAJECTORIES
+from backend.routes.roomstudio import router as roomstudio_router
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env.local")
 load_dotenv(ROOT / ".env")
 
-app = FastAPI(title="RoomStudio Local API", version="0.3.0")
+app = FastAPI(title="RoomStudio Local API", version="0.4.0")
 origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if x.strip()]
+app.include_router(roomstudio_router)
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False, allow_methods=["GET", "POST"], allow_headers=["Content-Type", "Authorization"])
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
