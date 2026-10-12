@@ -86,6 +86,7 @@ class AgentWorkflowRequest(BaseModel):
     roomId: str = Field(min_length=1, max_length=64)
     targetFurniture: str = Field(min_length=1, max_length=120)
     productId: str = Field(min_length=1, max_length=120)
+    maskAssetId: str | None = Field(default=None, max_length=64)
     prompt: str = Field(min_length=1, max_length=4000)
 
 
@@ -274,7 +275,7 @@ def reset_preference_profile(profile_id: str) -> dict[str, Any]:
 def create_agent_workflow(request: AgentWorkflowRequest) -> dict[str, Any]:
     try:
         return DesignWorkflowService(room_store()).create_replacement_plan(
-            request.roomId, request.targetFurniture, request.productId, request.prompt
+            request.roomId, request.targetFurniture, request.productId, request.prompt, request.maskAssetId
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -304,6 +305,14 @@ def approve_agent_workflow(run_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/api/rooms/{room_id}/design-versions")
+def list_design_versions(room_id: str, limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:
+    try:
+        return {"versions": room_store().list_design_versions(room_id, limit=limit)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post("/api/rooms/{room_id}/design-versions", status_code=201)
