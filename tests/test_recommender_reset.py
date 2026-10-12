@@ -84,3 +84,5 @@ def test_reset_excludes_old_feedback_from_future_learning(tmp_path):
     assert profile["vector"]["styles"] == {"Industrial": 1, "Modern": 1}
     # Prior feedback remains available as history but is excluded from the active model.
     assert len(store.get_feedback("local")) == 1
+    assert len(store.get_feedback("local", active_only=False)) == 2
+    assert profile["version"] == 3
