@@ -66,6 +66,9 @@
 .wf-three-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
 .wf-inline-check{display:flex!important;flex-direction:row!important;align-items:center;gap:6px!important}
 .wf-inline-check input{width:auto!important}
+.wf-feedback-types{display:flex;flex-wrap:wrap;gap:6px;margin:3px 0}
+.workflow-panel .wf-feedback-types button{flex:1;min-width:82px;border:1px solid #d9d7cf;background:#fffdf9;color:#555b50}
+.workflow-panel .wf-feedback-types button.wf-feedback-selected{border-color:#8fa184;background:#e9eee4;color:#394633;font-weight:700}
 .wf-comparison-choice{display:flex!important;flex-direction:column;align-items:flex-start!important;gap:4px!important;text-align:left}
 .wf-comparison-choice span{font-weight:650;font-size:10px}
 .wf-comparison-choice small{font-size:10px;color:#77796f;line-height:1.35}
