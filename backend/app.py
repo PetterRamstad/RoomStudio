@@ -574,7 +574,15 @@ async def execute_agent_workflow(run_id: str) -> dict[str, Any]:
         "evidence": {"roomId": run["roomId"], "maskAssetId": mask_asset_id,
                      "productId": request_data.get("productId")},
     })
-    running = store.update_agent_run(run_id, status="executing", approved=True, events=workflow_events)
+    running = store.claim_agent_run_for_execution(run_id, workflow_events)
+    if running is None:
+        latest = store.get_agent_run(run_id)
+        if latest is None:
+            raise HTTPException(status_code=404, detail="Agent workflow was not found.")
+        raise HTTPException(
+            status_code=409,
+            detail=f"Workflow cannot be executed from its current status: {latest['status']}.",
+        )
     replacement_request = StoredRoomReplacementRequest(
         maskAssetId=mask_asset_id,
         productId=request_data["productId"],
