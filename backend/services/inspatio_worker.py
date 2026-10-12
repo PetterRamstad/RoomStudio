@@ -341,7 +341,15 @@ class InSpatioWorker:
             source = Path(job.input_artifact)
             target_image = scene_dir / "input" / "view_00.png"
             with Image.open(source) as image:
-                ImageOps.exif_transpose(image).convert("RGB").resize((832, 480)).save(target_image, format="PNG")
+                # Preserve furniture geometry by fitting/cropping to the upstream
+                # 832x480 frame instead of stretching non-matching aspect ratios.
+                fitted = ImageOps.fit(
+                    ImageOps.exif_transpose(image).convert("RGB"),
+                    (832, 480),
+                    method=Image.Resampling.LANCZOS,
+                    centering=(0.5, 0.5),
+                )
+                fitted.save(target_image, format="PNG")
             metadata_path = scene_dir / "scene.json"
             metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
             metadata["output_id"] = job.id
