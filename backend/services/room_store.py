@@ -445,6 +445,28 @@ class RoomStore:
             )
         return self.get_job(job_id)  # type: ignore[return-value]
 
+    def requeue_failed_job(self, job_id: str) -> dict[str, Any]:
+        """Explicitly requeue one failed job without creating a duplicate job record."""
+        now = utc_now()
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT state, metadata_json FROM processing_jobs WHERE id=?", (job_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError("Processing job was not found.")
+            if row["state"] != "failed":
+                raise ValueError("Only failed processing jobs can be retried.")
+            metadata = _read_json(row["metadata_json"], {})
+            metadata["attempt"] = max(1, int(metadata.get("attempt", 1))) + 1
+            conn.execute(
+                """UPDATE processing_jobs
+                   SET state='queued', updated_at=?, started_at=NULL, finished_at=NULL,
+                       error=NULL, logs='', output_asset_id=NULL, metadata_json=?
+                   WHERE id=? AND state='failed'""",
+                (now, _json(metadata), job_id),
+            )
+        return self.get_job(job_id)  # type: ignore[return-value]
+
     def add_product(self, product: dict[str, Any]) -> dict[str, Any]:
         required = ("id", "name", "category", "source")
         if any(not str(product.get(key, "")).strip() for key in required):
