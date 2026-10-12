@@ -178,6 +178,16 @@ async def _generate_with_swarmui(request: DesignRequest) -> dict[str, Any]:
     base = swarmui_url()
     timeout_seconds = max(30, min(int(os.getenv("SWARMUI_TIMEOUT_SECONDS", "600")), 1800))
     model = os.getenv("SWARMUI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    try:
+        inpaint_creativity = float(os.getenv("SWARMUI_INPAINT_CREATIVITY", "0.75"))
+    except ValueError:
+        inpaint_creativity = 0.75
+    inpaint_creativity = max(0.6, min(inpaint_creativity, 1.0))
+    try:
+        inpaint_steps = int(os.getenv("SWARMUI_INPAINT_STEPS", "30"))
+    except ValueError:
+        inpaint_steps = 30
+    inpaint_steps = max(20, min(inpaint_steps, 50))
     prompt = (
         f"{request.prompt}\nRoom type: {request.roomType}. Style: {request.style}. "
         f"Room dimensions: {request.dimensions}."
@@ -217,16 +227,23 @@ async def _generate_with_swarmui(request: DesignRequest) -> dict[str, Any]:
 
         payload["width"], payload["height"] = _inpainting_output_dimensions(source_width, source_height)
         prompt += (
-            f"\nEdit the provided room photograph. Replace only the masked {request.targetFurniture} "
-            "with a visually coherent alternative matching the requested style. Preserve the camera "
-            "view, room architecture, windows, walls, floor, lighting, unmasked furniture and all "
-            "unmasked pixels. Do not redesign the room."
+            f"\nFurniture replacement objective: replace the entire masked {request.targetFurniture} "
+            "with the specific replacement described in the user's design brief. Treat explicit color, "
+            "upholstery material, silhouette, and seat-count instructions as requirements, not suggestions. "
+            "If a color is specified, make that color clearly visible across the furniture upholstery; "
+            "do not retain the source upholstery color or merely change small decorative details. "
+            "Edit every part of the target that is covered by the white mask. "
+            "Preserve the camera view, room architecture, windows, walls, floor, lighting, and all "
+            "unmasked furniture. Do not redesign the room."
         )
         payload.update({
             "prompt": prompt,
             "initimage": request.sourceImage,
             "maskimage": request.maskImage,
-            "initimagecreativity": 0.55,
+            # More denoising helps clearly specified changes such as upholstery color.
+            # Composite masking still preserves the area outside the selected mask.
+            "initimagecreativity": inpaint_creativity,
+            "steps": inpaint_steps,
             "maskblur": 6,
             "maskgrow": 4,
             "initimagerecompositemask": True,
