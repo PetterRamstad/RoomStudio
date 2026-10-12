@@ -18,7 +18,7 @@ load_dotenv(ROOT / ".env.local")
 load_dotenv(ROOT / ".env")
 
 from backend.services.inspatio_worker import worker, TRAJECTORIES
-from backend.routes.roomstudio import router as roomstudio_router
+from backend.routes.roomstudio import router as roomstudio_router, room_store as _room_store
 
 app = FastAPI(title="RoomStudio Local API", version="0.4.0")
 origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if x.strip()]
@@ -49,6 +49,16 @@ class DesignRequest(BaseModel):
     sourceImage: str | None = None
     maskImage: str | None = None
     targetFurniture: str = Field(default="furniture", max_length=120)
+
+
+class StoredRoomReplacementRequest(BaseModel):
+    maskAssetId: str = Field(min_length=1, max_length=64)
+    productId: str = Field(min_length=1, max_length=120)
+    prompt: str = Field(min_length=1, max_length=4000)
+    style: str = Field(default="Scandinavian", max_length=100)
+    roomType: str = Field(default="Living room", max_length=100)
+    targetFurniture: str = Field(default="furniture", min_length=1, max_length=120)
+    dimensions: dict[str, float] = Field(default_factory=dict)
 
 
 def swarmui_url() -> str:
@@ -353,6 +363,146 @@ def get_inspatio_result(job_id: str) -> Response:
             raise HTTPException(status_code=409, detail="InSpatio job has not completed.")
         raise HTTPException(status_code=404, detail=job.error or "No result video was produced.")
     return FileResponse(path, media_type="video/mp4", filename=f"inspatio-{job_id}.mp4")
+
+
+
+
+async def _generate_stored_room_replacement(
+    room_id: str, request: StoredRoomReplacementRequest
+) -> dict[str, Any]:
+    """Inpaint a persisted room using a mask asset owned by that room and save a new version."""
+    store = _room_store()
+    room = store.get_room(room_id)
+    if room is None or room.get("sourceAsset") is None:
+        raise HTTPException(status_code=404, detail="Room or source image was not found.")
+    product = store.get_product(request.productId)
+    if product is None or not product.get("enabled", True):
+        raise HTTPException(status_code=404, detail="Active catalog product was not found.")
+
+    mask_asset = next(
+        (asset for asset in room.get("assets", [])
+         if asset["id"] == request.maskAssetId and asset["kind"] == "segmentation-mask"
+         and asset["mimeType"] == "image/png"),
+        None,
+    )
+    if mask_asset is None:
+        raise HTTPException(
+            status_code=400,
+            detail="maskAssetId must be a reviewed PNG segmentation mask belonging to this room.",
+        )
+    try:
+        source_path = store.get_asset_path(room_id, room["sourceAsset"]["id"])
+        mask_path = store.get_asset_path(room_id, mask_asset["id"])
+    except (KeyError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    from io import BytesIO
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        with Image.open(source_path) as source:
+            source.verify()
+        with Image.open(source_path) as source:
+            source_width, source_height = source.size
+        with Image.open(mask_path) as mask:
+            mask.verify()
+        with Image.open(mask_path) as mask:
+            mask_width, mask_height = mask.size
+            grayscale = mask.convert("L")
+            mask_histogram = grayscale.histogram()
+            total_pixels = mask_width * mask_height
+            white_pixels = sum(mask_histogram[1:])
+            black_pixels = mask_histogram[0]
+        if (source_width, source_height) != (mask_width, mask_height):
+            raise HTTPException(status_code=400, detail="Mask dimensions must match the stored source image.")
+        if not total_pixels or white_pixels == 0 or black_pixels == 0:
+            raise HTTPException(status_code=400, detail="Mask must include both edited and preserved pixels.")
+        if white_pixels / total_pixels >= 0.99 or white_pixels / total_pixels <= 0.0001:
+            raise HTTPException(status_code=400, detail="Mask covers an implausible portion of the photo; refine it before replacement.")
+
+        source_data = base64.b64encode(source_path.read_bytes()).decode("ascii")
+        mask_data = base64.b64encode(mask_path.read_bytes()).decode("ascii")
+        product_description = (
+            f"Selected catalog item: {product['name']}. Category: {product['category']}. "
+            f"Style tags: {', '.join(product.get('styleTags', [])) or 'unspecified'}. "
+            f"Materials and colors: {', '.join(product.get('colorMaterial', [])) or 'unspecified'}."
+        )
+        dimensions = product.get("dimensions") or {}
+        if product.get("dimensionsVerified") and any(dimensions.get(key) for key in ("widthMm", "heightMm", "depthMm")):
+            product_description += (
+                " Verified dimensions in millimeters: "
+                f"width={dimensions.get('widthMm')}, height={dimensions.get('heightMm')}, "
+                f"depth={dimensions.get('depthMm')}."
+            )
+        design_request = DesignRequest(
+            prompt=f"{request.prompt}\n{product_description}",
+            style=request.style,
+            roomType=request.roomType,
+            dimensions=request.dimensions,
+            items=[],
+            sourceImage=f"data:image/png;base64,{source_data}",
+            maskImage=f"data:image/png;base64,{mask_data}",
+            targetFurniture=request.targetFurniture,
+        )
+        generated = await _generate_with_swarmui(design_request)
+        image_data_url = generated.get("imageDataUrl", "")
+        if not isinstance(image_data_url, str) or not image_data_url.startswith("data:image/") or "," not in image_data_url:
+            raise HTTPException(status_code=502, detail="SwarmUI returned no usable image data URL.")
+        header, encoded = image_data_url.split(",", 1)
+        mime = header[5:].split(";", 1)[0].lower()
+        if mime not in {"image/png", "image/jpeg", "image/webp"}:
+            raise HTTPException(status_code=502, detail="SwarmUI returned an unsupported image format.")
+        try:
+            generated_bytes = base64.b64decode(encoded, validate=True)
+        except (ValueError, base64.binascii.Error) as exc:
+            raise HTTPException(status_code=502, detail="SwarmUI returned invalid base64 image data.") from exc
+        if not generated_bytes or len(generated_bytes) > 30 * 1024 * 1024:
+            raise HTTPException(status_code=502, detail="Generated image is empty or exceeds the 30 MB result limit.")
+        try:
+            with Image.open(BytesIO(generated_bytes)) as output:
+                output.verify()
+            with Image.open(BytesIO(generated_bytes)) as output:
+                if output.width * output.height > 40_000_000:
+                    raise HTTPException(status_code=502, detail="Generated image exceeds the 40-megapixel safety limit.")
+                normalized = output.convert("RGB")
+                output_width, output_height = normalized.size
+                normalized_png = BytesIO()
+                normalized.save(normalized_png, format="PNG", optimize=True)
+                output_bytes = normalized_png.getvalue()
+        except HTTPException:
+            raise
+        except (UnidentifiedImageError, OSError) as exc:
+            raise HTTPException(status_code=502, detail="SwarmUI result could not be decoded as an image.") from exc
+
+        output_asset = store.save_asset(
+            room_id, output_bytes, "design-output", "image/png", output_width, output_height
+        )
+        version = store.create_design_version(
+            room_id, room["sourceAsset"]["id"], output_asset["id"], request.productId,
+            request.prompt,
+            {
+                "style": request.style,
+                "roomType": request.roomType,
+                "model": generated.get("model"),
+                "targetFurniture": request.targetFurniture,
+                "maskAssetId": request.maskAssetId,
+                "productDimensionsVerified": product.get("dimensionsVerified", False),
+            },
+        )
+        generated["imageDataUrl"] = f"data:image/png;base64,{base64.b64encode(output_bytes).decode('ascii')}"
+        generated["outputAsset"] = output_asset
+        generated["designVersion"] = version
+        generated["product"] = {"id": product["id"], "name": product["name"], "source": product["source"]}
+        return generated
+    except HTTPException:
+        raise
+
+
+@app.post("/api/rooms/{room_id}/replace")
+async def replace_room_furniture(
+    room_id: str, request: StoredRoomReplacementRequest
+) -> dict[str, Any]:
+    return await _generate_stored_room_replacement(room_id, request)
 
 
 @app.post("/api/design/generate")
