@@ -252,6 +252,9 @@ def test_furniture_inpainting_uses_stronger_creativity_and_color_instructions(mo
     assert result["mode"] == "furniture-replacement"
     assert captured["initimagecreativity"] == 0.78
     assert captured["steps"] == 34
+    assert captured["cfgscale"] == 8.0
     assert "dark green" in captured["prompt"]
-    assert "do not retain the source upholstery color" in captured["prompt"]
+    assert "main body upholstery must clearly show the requested color" in captured["prompt"]
+    assert "color applied only to throw" in captured["negativeprompt"]
+    assert "original upholstery color retained" in captured["negativeprompt"]
     assert captured["width"] > captured["height"]
