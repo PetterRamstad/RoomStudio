@@ -118,7 +118,7 @@ The first recommender is intentionally transparent and content-based. It learns 
 
 The design agent currently uses a registered, deterministic tool workflow. It prepares a replacement plan, records a deterministic critic/risk review and an input verifier result, requires user approval, and then atomically claims the workflow before executing the stored-mask inpainting action. Failed/interrupted runs are recorded. It cannot access an arbitrary filesystem path or run shell commands. The agent does not start GPU work merely because a plan is created or approved.
 
-RoomStudio's local API is unauthenticated by default for local development and must not be exposed directly to the public internet. Use a private, authenticated access layer before remote access. CORS configuration alone is not authentication.
+RoomStudio's local API is unauthenticated by default when `ROOMSTUDIO_API_TOKEN` is unset. For private-network deployments, set a long random token in backend `.env.local`; requests then require `Authorization: Bearer <token>`. Enter that token in the UI's password field for the current browser session. It is not persisted or bundled into the static build. CORS configuration alone is not authentication. Do not expose the API publicly until you have configured auth, a private access layer, and rate limits.
 
 ## Furniture replacement workflow
 
@@ -165,6 +165,19 @@ Keep the current SwarmUI furniture-replacement routes independent of InSpatio. F
 
 
 
+
+
+### Optional API bearer authentication
+
+Generate a long random token, store it only in backend `.env.local`, and restart FastAPI:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Copy the generated value to `ROOMSTUDIO_API_TOKEN=...` in the backend `.env.local`. Enter the same value into the RoomStudio UI's password field. The field is held in browser memory only and is cleared on refresh. Never use a `VITE_*` variable for the server token because Vite embeds such values into client assets.
+
+When `ROOMSTUDIO_API_TOKEN` is empty/unset, auth is disabled for local development. This gate is a basic bearer-token control, not a substitute for HTTPS, Cloudflare Access/VPN, rate limits, per-user authorization, audit monitoring, or other deployment hardening.
 
 ### Opt-in local model smoke tests
 
