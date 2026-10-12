@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import base64
 import mimetypes
+import json
 import sys
 import time
 from pathlib import Path
@@ -44,7 +45,7 @@ def main() -> int:
             status_response.raise_for_status()
             status = status_response.json()
             if not status.get("ready"):
-                print({"result": "not_ready", "status": status}, file=sys.stderr)
+                print(json.dumps({"result": "not_ready", "status": status}, indent=2), file=sys.stderr)
                 return 2
 
             submit = client.post(base + "/api/spatial/inspatio/jobs", json={
