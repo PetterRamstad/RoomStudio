@@ -163,6 +163,24 @@ Keep the current SwarmUI furniture-replacement routes independent of InSpatio. F
 
 
 
+
+### Opt-in local model smoke tests
+
+After starting the local API and configuring your existing model environments, run the relevant check from the RoomStudio Python environment. These scripts do not download or install model weights and can trigger real GPU inference.
+
+```powershell
+# Grounding DINO detection, SAM2 segmentation, and a saved mask for human review
+.\.venv\Scripts\python.exe scripts\smoke_test_vision.py D:\path\to\room.jpg --prompt "sofa ."
+
+# SwarmUI/SDXL inpainting from a source image and same-size white-edit/black-preserve mask
+.\.venv\Scripts\python.exe scripts\smoke_test_swarmui_inpaint.py D:\path\to\room.jpg D:\path\to\mask.png
+
+# Isolated InSpatio depth/camera preparation and viewpoint-video inference
+.\.venv\Scripts\python.exe scripts\smoke_test_inspatio.py D:\path\to\room.jpg --trajectory orbit
+```
+
+Results default to the ignored `outputs/` directory. The vision script picks the highest-confidence candidate for its first automated segmentation, so review the saved mask before replacement. The InSpatio script polls a persistent job and prints the retry URL on failure. Passing a script is evidence for that particular local model/configuration only, not proof of general quality.
+
 ## Dataset layout
 
 Set `INTERIOR_DATASET_ROOT` to the parent directory containing the room-category folders (for example `bathroom/`, `bedroom/`, `living_room/`, and `mixed/`). Dataset contents remain local and are never committed to Git.
