@@ -164,6 +164,31 @@ def test_local_deployment_does_not_require_token(monkeypatch):
     validate_deployment_configuration()
 
 
+def test_room_store_routes_reject_oversized_data_url_before_decode(monkeypatch):
+    from fastapi import HTTPException
+    import pytest
+
+    monkeypatch.setenv("ROOMSTUDIO_MAX_UPLOAD_BYTES", "8")
+    encoded = "A" * 1000
+    with pytest.raises(HTTPException) as exc:
+        decode_image_data_url(f"data:image/png;base64,{encoded}", "sourceImage")
+    assert exc.value.status_code == 413
+
+
+def test_recommendations_reject_blank_profile_id_before_store_access():
+    response = client.get("/api/catalog/recommendations", params={"profileId": " "})
+    assert response.status_code == 400
+
+
+def test_preference_feedback_rejects_unknown_feedback_type():
+    response = client.post("/api/preferences/local/feedback", json={
+        "shownProductIds": ["oak-sofa"],
+        "chosenProductId": "oak-sofa",
+        "feedbackType": "maybe",
+    })
+    assert response.status_code == 422
+
+
 def test_data_url_rejects_upload_before_base64_decode(monkeypatch):
     from fastapi import HTTPException
     import pytest
