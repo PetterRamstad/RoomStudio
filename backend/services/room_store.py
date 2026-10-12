@@ -148,7 +148,8 @@ class RoomStore:
                     profile_id TEXT NOT NULL,
                     shown_product_ids_json TEXT NOT NULL,
                     chosen_product_id TEXT NOT NULL,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 1
                 );
                 CREATE INDEX IF NOT EXISTS idx_feedback_profile ON preference_feedback(profile_id, created_at);
                 CREATE TABLE IF NOT EXISTS agent_runs (
@@ -163,6 +164,19 @@ class RoomStore:
                     updated_at TEXT NOT NULL
                 );
                 """
+            )
+            feedback_columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(preference_feedback)").fetchall()
+            }
+            if "active" not in feedback_columns:
+                conn.execute("ALTER TABLE preference_feedback ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
+            interrupted_at = utc_now()
+            conn.execute(
+                """UPDATE processing_jobs
+                   SET state='failed', updated_at=?, finished_at=COALESCE(finished_at, ?),
+                       error=COALESCE(error, 'Worker interrupted because API restarted.')
+                   WHERE state='running'""",
+                (interrupted_at, interrupted_at),
             )
 
     def create_room_record(self, room_type: str = "Living room") -> dict[str, Any]:
@@ -186,10 +200,10 @@ class RoomStore:
             if image_format not in SUPPORTED_FORMATS:
                 raise ValueError("Only PNG, JPEG and WebP room images are supported.")
             with Image.open(io.BytesIO(image_bytes)) as loaded:
+                if loaded.width < 1 or loaded.height < 1 or loaded.width * loaded.height > 40_000_000:
+                    raise ValueError("Image dimensions are invalid or exceed the 40-megapixel safety limit.")
                 normalized = ImageOps.exif_transpose(loaded).convert("RGB")
                 width, height = normalized.size
-                if width < 1 or height < 1 or width * height > 40_000_000:
-                    raise ValueError("Image dimensions are invalid or exceed the 40-megapixel safety limit.")
                 output = io.BytesIO()
                 normalized.save(output, format="PNG", optimize=True)
                 normalized_bytes = output.getvalue()
@@ -447,23 +461,33 @@ class RoomStore:
         feedback_id, now = str(uuid.uuid4()), utc_now()
         with self._connection() as conn:
             conn.execute(
-                """INSERT INTO preference_feedback(id,profile_id,shown_product_ids_json,chosen_product_id,created_at)
-                   VALUES(?,?,?,?,?)""",
+                """INSERT INTO preference_feedback(id,profile_id,shown_product_ids_json,chosen_product_id,created_at,active)
+                   VALUES(?,?,?,?,?,1)""",
                 (feedback_id, profile_id, _json(shown_product_ids), chosen_product_id, now),
             )
         return {"id": feedback_id, "profileId": profile_id, "shownProductIds": shown_product_ids,
                 "chosenProductId": chosen_product_id, "createdAt": now}
 
-    def get_feedback(self, profile_id: str) -> list[dict[str, Any]]:
+    def get_feedback(self, profile_id: str, active_only: bool = True) -> list[dict[str, Any]]:
+        query = "SELECT * FROM preference_feedback WHERE profile_id=?"
+        if active_only:
+            query += " AND active=1"
+        query += " ORDER BY created_at"
         with self._connection() as conn:
-            rows = conn.execute(
-                "SELECT * FROM preference_feedback WHERE profile_id=? ORDER BY created_at", (profile_id,)
-            ).fetchall()
+            rows = conn.execute(query, (profile_id,)).fetchall()
         return [{
             "id": row["id"], "profileId": row["profile_id"],
             "shownProductIds": _read_json(row["shown_product_ids_json"], []),
             "chosenProductId": row["chosen_product_id"], "createdAt": row["created_at"],
         } for row in rows]
+
+    def deactivate_feedback(self, profile_id: str) -> int:
+        """Retain historical preference events while excluding them from active learning."""
+        with self._connection() as conn:
+            cursor = conn.execute(
+                "UPDATE preference_feedback SET active=0 WHERE profile_id=? AND active=1", (profile_id,)
+            )
+            return int(cursor.rowcount)
 
     def save_preferences(self, profile_id: str, vector: dict[str, Any], version: int) -> dict[str, Any]:
         now = utc_now()
