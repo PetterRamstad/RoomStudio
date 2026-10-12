@@ -27,6 +27,17 @@ type Detection = {
   imageHeight: number;
 };
 
+type DesignVersion = {
+  id: string;
+  roomId: string;
+  sourceAssetId: string | null;
+  outputAssetId: string | null;
+  productId: string | null;
+  prompt: string;
+  settings: Record<string, unknown>;
+  createdAt: string;
+};
+
 type WorkflowRun = {
   id: string;
   status: string;
@@ -102,6 +113,7 @@ export default function RoomStudioWorkflow({
   const [maskAssetId, setMaskAssetId] = useState("");
   const [maskUrl, setMaskUrl] = useState("");
   const [workflow, setWorkflow] = useState<WorkflowRun | null>(null);
+  const [designVersions, setDesignVersions] = useState<DesignVersion[]>([]);
   const [persistedResultUrl, setPersistedResultUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dependencyStatus, setDependencyStatus] = useState<DependencyStatus | null>(null);
@@ -112,6 +124,21 @@ export default function RoomStudioWorkflow({
 
   const api = useCallback((path: string) => apiBase.replace(/\/$/, "") + path, [apiBase]);
   const comparisonProducts = (recommendations.length ? recommendations : products).slice(0, 5);
+
+  const loadDesignVersions = useCallback(async () => {
+    if (!apiBase || !roomId) {
+      setDesignVersions([]);
+      return;
+    }
+    try {
+      const result = await requestJson<{ versions: DesignVersion[] }>(
+        api("/api/rooms/" + roomId + "/design-versions")
+      );
+      setDesignVersions(result.versions);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not load design version history.");
+    }
+  }, [api, apiBase, roomId]);
 
   const refreshDependencies = useCallback(async () => {
     if (!apiBase) return;
@@ -153,6 +180,7 @@ export default function RoomStudioWorkflow({
 
   useEffect(() => { void loadCatalog(); }, [loadCatalog]);
   useEffect(() => { void refreshDependencies(); }, [refreshDependencies]);
+  useEffect(() => { void loadDesignVersions(); }, [loadDesignVersions]);
   useEffect(() => {
     setMaskAssetId("");
     setMaskUrl("");
@@ -357,6 +385,7 @@ export default function RoomStudioWorkflow({
       });
       onGeneratedResult(result.imageDataUrl);
       setPersistedResultUrl(result.imageDataUrl);
+      await loadDesignVersions();
       setMessage("Replacement created and saved as a new design version. The original photo remains unchanged.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Furniture replacement failed.");
@@ -422,6 +451,7 @@ export default function RoomStudioWorkflow({
       setWorkflow(result.workflow);
       onGeneratedResult(result.result.imageDataUrl);
       setPersistedResultUrl(result.result.imageDataUrl);
+      await loadDesignVersions();
       setMessage("Approved agent workflow completed and saved its design version.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Agent workflow execution failed.");
@@ -453,6 +483,7 @@ export default function RoomStudioWorkflow({
         }),
       });
       setPersistedResultUrl(generatedResult);
+      await loadDesignVersions();
       setMessage("Generated result saved as a version. The original source remains unchanged.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not save the design version.");
@@ -595,6 +626,21 @@ export default function RoomStudioWorkflow({
       <div className="wf-step-title">6. Design version history</div>
       <p>Replacement actions already save a version. Use this action to save an image generated through the separate manual generation control.</p>
       <button type="button" disabled={busy} onClick={saveGeneratedVersion}>Save generated version</button>
+      {designVersions.length > 0 && <div className="wf-version-list">
+        <strong>{designVersions.length} saved version{designVersions.length === 1 ? "" : "s"}</strong>
+        {designVersions.map((version) => <div className="wf-version" key={version.id}>
+          {version.outputAssetId && <img
+            src={api("/api/rooms/" + roomId + "/assets/" + version.outputAssetId)}
+            alt={"Saved design version " + version.id}
+            loading="lazy"
+          />}
+          <div><small>{new Date(version.createdAt).toLocaleString()}</small><small>Product: {version.productId || "not specified"}</small></div>
+        </div>)}
+      </div>}
+      {sourceImage && <div className="wf-compare-grid">
+        <div><span>ORIGINAL</span><img src={sourceImage} alt="Original room photograph"/></div>
+        <div><span>CURRENT RESULT</span><img src={generatedResult} alt="Current generated room replacement"/></div>
+      </div>}
     </div>}
     {message && <div className="wf-message">{message}</div>}
     {error && <div className="wf-error" role="alert">{error}</div>}
