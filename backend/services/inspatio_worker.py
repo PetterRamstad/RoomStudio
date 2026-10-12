@@ -81,6 +81,7 @@ class Job:
     room_id: str
     input_asset_id: str
     state: str = "queued"
+    attempts: int = 1
     created_at: str = field(default_factory=_now)
     started_at: str | None = None
     finished_at: str | None = None
@@ -99,6 +100,7 @@ class Job:
             "jobId": self.id,
             "roomId": self.room_id,
             "state": self.state,
+            "attempts": self.attempts,
             "trajectory": self.trajectory,
             "createdAt": self.created_at,
             "startedAt": self.started_at,
@@ -214,7 +216,7 @@ class InSpatioWorker:
                 room_id,
                 "inspatio-viewpoint",
                 input_asset_id=source_asset["id"],
-                metadata={"trajectory": trajectory, "resultUrl": f"/api/spatial/inspatio/jobs/{job_id}/result"},
+                metadata={"trajectory": trajectory, "attempt": 1, "resultUrl": f"/api/spatial/inspatio/jobs/{job_id}/result"},
                 job_id=job_id,
             )
         except Exception:
@@ -261,6 +263,7 @@ class InSpatioWorker:
             room_id=stored["roomId"],
             input_asset_id=stored.get("inputAssetId") or "",
             state=stored["state"],
+            attempts=int(metadata.get("attempt", 1)),
             created_at=stored["createdAt"],
             started_at=stored.get("startedAt"),
             finished_at=stored.get("finishedAt"),
@@ -270,6 +273,61 @@ class InSpatioWorker:
             output_asset_id=stored.get("outputAssetId"),
             output_url=metadata.get("resultUrl") or f"/api/spatial/inspatio/jobs/{job_id}/result",
         )
+
+    def retry(self, job_id: str) -> dict[str, Any]:
+        """Retry a failed InSpatio job using the same persistent record and source asset."""
+        if not self.status()["ready"]:
+            raise RuntimeError(self.status()["message"])
+        store = _room_store()
+        with self._lock:
+            if self._queue.full():
+                raise OverflowError("InSpatio queue is full. Wait for a job to finish and try again.")
+            stored = store.get_job(job_id)
+            if stored is None or stored.get("jobType") != "inspatio-viewpoint":
+                raise KeyError("InSpatio job was not found.")
+            if stored["state"] != "failed":
+                raise ValueError("Only failed InSpatio jobs can be retried.")
+            room_id = stored["roomId"]
+            input_asset_id = stored.get("inputAssetId")
+            if not input_asset_id:
+                raise ValueError("The failed job has no persistent source asset to retry.")
+            try:
+                source_path = store.get_asset_path(room_id, input_asset_id)
+            except (KeyError, FileNotFoundError) as exc:
+                raise ValueError("The source asset for this InSpatio job is missing.") from exc
+
+            job_dir = (self.output_root / str(uuid.UUID(job_id))).resolve()
+            if job_dir.parent != self.output_root:
+                raise ValueError("Invalid InSpatio job output path.")
+            job_dir.mkdir(parents=True, exist_ok=True)
+            shutil.rmtree(job_dir / "scene", ignore_errors=True)
+            (job_dir / "result.mp4").unlink(missing_ok=True)
+            input_path = job_dir / "source.png"
+            if input_path.resolve() != source_path.resolve():
+                shutil.copy2(source_path, input_path)
+
+            root = Path(os.getenv("INSPATIO_WORLD_ROOT", "")).expanduser().resolve()
+            upstream_output_root = (root / "output").resolve()
+            prior_output = (upstream_output_root / str(uuid.UUID(job_id))).resolve()
+            if upstream_output_root in prior_output.parents:
+                shutil.rmtree(prior_output, ignore_errors=True)
+
+            retried = store.requeue_failed_job(job_id)
+            metadata = retried.get("metadata") or {}
+            job = Job(
+                id=job_id,
+                trajectory=metadata.get("trajectory", "static"),
+                room_id=room_id,
+                input_asset_id=input_asset_id,
+                state="queued",
+                attempts=int(metadata.get("attempt", 2)),
+                created_at=stored["createdAt"],
+                input_artifact=str(input_path),
+                output_url=f"/api/spatial/inspatio/jobs/{job_id}/result",
+            )
+            self.jobs[job_id] = job
+            self._queue.put_nowait(job_id)
+        return job.public()
 
     def result_path(self, job_id: str) -> Path | None:
         job = self.get(job_id)
@@ -302,6 +360,7 @@ class InSpatioWorker:
             "roomId": job.room_id,
             "resultUrl": job.output_url,
             "elapsedSeconds": job.elapsed_seconds,
+            "attempt": job.attempts,
         }
         try:
             _room_store().update_job(
