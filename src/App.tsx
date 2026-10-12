@@ -202,7 +202,7 @@ export default function App() {
           <div className="canvas-badge"><span className="live-dot"/>{tab==="3d"?"INTERACTIVE 3D SCENE":"EDITABLE FLOOR PLAN"}</div>
           <div className="canvas-toolbar"><button onClick={()=>{setRoomWidth(5);setRoomDepth(4)}} title="Reset room dimensions"><RefreshCw size={15}/></button><span className="toolbar-divider"/><button onClick={downloadPlan} title="Export layout"><Download size={15}/></button></div>
         </div>
-        {photo&&result&&<section className="result-review panel-card" ref={resultReviewRef} aria-labelledby="result-review-title" aria-live="polite">
+        {result&&<section className="result-review panel-card" ref={resultReviewRef} aria-labelledby="result-review-title" aria-live="polite">
           <div className="result-review-heading">
             <div>
               <span className="eyebrow">IMAGE RESULT</span>
@@ -211,8 +211,8 @@ export default function App() {
             </div>
             <span className="result-review-status"><Check size={14}/> Result ready</span>
           </div>
-          <div className="result-review-grid">
-            <article className="result-review-image">
+          <div className={"result-review-grid" + (photo ? "" : " result-review-grid-single")}>
+            {photo&&<article className="result-review-image">
               <div className="result-image-heading">
                 <div><span className="result-number">1</span><strong>Original room photo</strong></div>
                 <span className="result-image-tag">BEFORE</span>
@@ -223,7 +223,7 @@ export default function App() {
               </button>
               <p className="result-image-caption">Your source photo. It remains unchanged.</p>
               <button type="button" className="result-secondary-action" onClick={()=>setImagePreview({src:photo,title:"Original room photo"})}>View original full size</button>
-            </article>
+            </article>}
             <article className="result-review-image result-review-image-output">
               <div className="result-image-heading">
                 <div><span className="result-number">2</span><strong>Generated replacement</strong></div>
@@ -242,7 +242,7 @@ export default function App() {
           </div>
           <div className="result-review-guidance">
             <strong>What to inspect</strong>
-            <p>Does the new sofa look plausible? Are its borders clean? Did the walls, floor, windows or nearby furniture change unexpectedly?</p>
+            <p>Check whether the result looks plausible, the furniture borders are clean, and any unmasked areas remain consistent. When an original photo is available, compare the two images side by side.</p>
             <small>Results from “Replace selected furniture and save version” are saved automatically. For images from the separate “Replace marked furniture” button, use “Save generated version” in the Room workflow if you want to keep them in the history.</small>
           </div>
         </section>}
