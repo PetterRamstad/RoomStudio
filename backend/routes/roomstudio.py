@@ -111,7 +111,7 @@ class RoomMaskCreateRequest(BaseModel):
 
 class VisionDetectRequest(BaseModel):
     roomId: str = Field(min_length=1, max_length=64)
-    prompt: str = Field(default="sofa . chair . table . bed . cabinet .", min_length=1, max_length=500)
+    prompt: str = Field(default="sofa . armchair . chair . dining chair . coffee table . side table . dining table . desk . bed . nightstand . dresser . wardrobe . cabinet . bookshelf . shelf . tv stand . ottoman . bench . floor lamp . table lamp . rug . plant .", min_length=1, max_length=500)
     boxThreshold: float = Field(default=0.30, ge=0.01, le=0.99)
     textThreshold: float = Field(default=0.25, ge=0.01, le=0.99)
 
