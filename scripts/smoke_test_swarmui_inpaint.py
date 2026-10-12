@@ -27,7 +27,7 @@ def image_data_url(path: Path) -> str:
     return f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode("ascii")
 
 
-def write_result(client: httpx.Client, value: str, output: Path) -> dict[str, object]:
+def write_result(client: httpx.Client, value: str, output: Path, api_base: str) -> dict[str, object]:
     if value.startswith("data:image/") and "," in value:
         header, encoded = value.split(",", 1)
         mime = header[5:].split(";", 1)[0].lower()
@@ -36,6 +36,8 @@ def write_result(client: httpx.Client, value: str, output: Path) -> dict[str, ob
         except (ValueError, binascii.Error) as exc:
             raise ValueError("Generated image data URL contains invalid base64.") from exc
     else:
+        if value.startswith("/"):
+            value = api_base.rstrip("/") + value
         response = client.get(value, timeout=httpx.Timeout(180.0, connect=5.0))
         response.raise_for_status()
         raw = response.content
@@ -109,7 +111,7 @@ def main() -> int:
             image_value = result.get("imageDataUrl") or result.get("imageUrl")
             if not isinstance(image_value, str) or not image_value:
                 raise ValueError("Generation response had neither imageDataUrl nor imageUrl.")
-            output = write_result(client, image_value, args.output)
+            output = write_result(client, image_value, args.output, base)
             print(json.dumps({
                 "result": "generation_completed_review_required",
                 "model": result.get("model"),
