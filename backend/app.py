@@ -4,11 +4,13 @@ import base64
 import hmac
 import os
 from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+from PIL import Image, UnidentifiedImageError
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -113,6 +115,60 @@ def _data_url(value: str, field_name: str) -> str:
     return value
 
 
+def _image_dimensions(value: str, field_name: str) -> tuple[int, int]:
+    """Decode an image data URL and return its pixel dimensions safely."""
+    try:
+        _header, encoded = value.split(",", 1)
+        raw = base64.b64decode(encoded, validate=True)
+        with Image.open(BytesIO(raw)) as image:
+            width, height = image.size
+            image.verify()
+    except (ValueError, base64.binascii.Error, UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{field_name} could not be decoded as a valid image.",
+        ) from exc
+
+    if width < 1 or height < 1 or width * height > 40_000_000:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{field_name} has invalid dimensions or exceeds the 40-megapixel limit.",
+        )
+    return width, height
+
+
+def _inpainting_output_dimensions(source_width: int, source_height: int) -> tuple[int, int]:
+    """Choose SDXL-friendly dimensions close to the source aspect ratio.
+
+    Candidate dimensions use 64-pixel steps, are at most 1152 pixels on either
+    side, and stay within roughly one megapixel to keep GPU memory bounded.
+    """
+    if source_width < 1 or source_height < 1:
+        raise ValueError("Source image dimensions must be positive.")
+
+    source_aspect = source_width / source_height
+    candidates: list[tuple[float, int, int, int]] = []
+    for width in range(384, 1153, 64):
+        for height in range(384, 1153, 64):
+            area = width * height
+            if area > 1024 * 1024:
+                continue
+            aspect_error = abs((width / height) / source_aspect - 1.0)
+            candidates.append((aspect_error, area, width, height))
+
+    # Prefer the largest image that keeps aspect-ratio distortion below 2.5%.
+    close_matches = [item for item in candidates if item[0] <= 0.025]
+    if close_matches:
+        selected = max(close_matches, key=lambda item: (item[1], -item[0]))
+    else:
+        # For unusual panoramas, prioritize the closest possible aspect ratio.
+        best_error = min(item[0] for item in candidates)
+        close_matches = [item for item in candidates if item[0] <= best_error + 0.005]
+        selected = max(close_matches, key=lambda item: (item[1], -item[0]))
+
+    return selected[2], selected[3]
+
+
 def _session_cookie() -> dict[str, str]:
     token = os.getenv("SWARMUI_TOKEN", "").strip()
     return {"swarm_token": token} if token else {}
@@ -146,6 +202,20 @@ async def _generate_with_swarmui(request: DesignRequest) -> dict[str, Any]:
                 detail="To preserve the room while replacing furniture, paint a mask over the target furniture first.",
             )
         _data_url(request.maskImage, "maskImage")
+
+        source_width, source_height = _image_dimensions(request.sourceImage, "sourceImage")
+        mask_width, mask_height = _image_dimensions(request.maskImage, "maskImage")
+        if (source_width, source_height) != (mask_width, mask_height):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "The source photo and mask must have identical dimensions. "
+                    f"Source is {source_width}x{source_height}; mask is {mask_width}x{mask_height}. "
+                    "Recreate the mask after uploading the current source photo."
+                ),
+            )
+
+        payload["width"], payload["height"] = _inpainting_output_dimensions(source_width, source_height)
         prompt += (
             f"\nEdit the provided room photograph. Replace only the masked {request.targetFurniture} "
             "with a visually coherent alternative matching the requested style. Preserve the camera "
