@@ -568,13 +568,14 @@ class InSpatioJobRequest(BaseModel):
     trajectory: str = Field(default="orbit", pattern=r"^(orbit|zoom|static)$")
     roomId: str | None = Field(default=None, max_length=64)
     roomType: str = Field(default="Living room", max_length=100)
+    inputSource: str = Field(default="original", pattern=r"^(original|generated)$")
 
 
 @app.post("/api/spatial/inspatio/jobs", status_code=202)
 def create_inspatio_job(request: InSpatioJobRequest) -> dict[str, Any]:
     """Queue a viewpoint exploration job using the separate InSpatio Python environment."""
     try:
-        job = worker.submit(request.sourceImage, request.trajectory, request.roomId, request.roomType)
+        job = worker.submit(request.sourceImage, request.trajectory, request.roomId, request.roomType, request.inputSource)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except OverflowError as exc:
@@ -594,7 +595,7 @@ def get_inspatio_job(job_id: str) -> dict[str, Any]:
 
 @app.post("/api/spatial/inspatio/jobs/{job_id}/retry", status_code=202)
 def retry_inspatio_job(job_id: str) -> dict[str, Any]:
-    """Explicitly retry a failed persisted InSpatio job using its original room asset."""
+    """Explicitly retry a failed job using the exact persisted input asset."""
     try:
         return worker.retry(job_id)
     except KeyError as exc:
