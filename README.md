@@ -102,6 +102,7 @@ Main local endpoints:
 - `POST /api/rooms/{room_id}/masks`: save a user-painted black/white mask with source-dimension checks.
 - `GET/POST /api/catalog/products`: view or add sourced catalog entries with optional URLs and verified dimensions.
 - `GET /api/catalog/recommendations` and `POST /api/preferences/{profile_id}/feedback`: rank catalog products and update a transparent preference vector from user choices.
+- `scripts/import_furniture_catalog.py`: validate a sourced CSV in dry-run mode, then explicitly opt in to importing valid rows. See [Furniture catalog import](docs/FURNITURE_CATALOG.md).
 - `GET /api/rooms/{room_id}/design-versions`: list saved replacement versions.
 - `POST /api/rooms/{room_id}/replace`: inpaint from a stored source image, reviewed mask asset and selected catalog product, then save the output as a new design version.
 
