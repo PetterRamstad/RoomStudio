@@ -5,9 +5,11 @@
 **Implementation branch:** `feat/roomstudio-phases-0-7`  
 **Scope:** Best-effort implementation of the RoomStudio roadmap, preserving the existing React/Vite, FastAPI, SwarmUI/SDXL and isolated InSpatio architecture.
 
+**Latest code verification:** GitHub Actions run [38257978722](https://github.com/PetterRamstad/RoomStudio/actions/runs/38257978722) on commit `9753fa907d9017c090621258ccba23a409f021e6` completed successfully: frontend build passed, backend `compileall` passed, and `pytest` reported 66 passed with one third-party deprecation warning.
+
 ## Verification summary
 
-The GitHub Actions run at commit `0e29d1ef29d4a07ef9d328313819eba80ee49990` passed both jobs: frontend build and backend tests. Later code changes have triggered a new CI run; its final result must be checked before merging. See [latest workflow runs](https://github.com/PetterRamstad/RoomStudio/actions).
+The final code-validation run listed above passed both jobs. Earlier development runs caught and fixed a missing `useRef` frontend import and a missing `room` variable in the critic/verifier; those fixes are included in the green commit. See [latest workflow runs](https://github.com/PetterRamstad/RoomStudio/actions).
 
 No local Windows/WSL GPU inference was run from this development environment. The deterministic CI tests use temporary images, SQLite stores, and a mocked InSpatio Depth Anything 3 preparation contract. File presence or endpoint reachability is not an inference quality test.
 
@@ -36,6 +38,7 @@ No local Windows/WSL GPU inference was run from this development environment. Th
 - InSpatio uses its own configured Python environment. Its single-image preparation creates a fresh depth map and source-camera metadata rather than borrowing depth from a different room-photo template. Spatial input is center-cropped/fitted to 832×480 without stretching. This can crop image edges and should be visible in a production UI.
 - SwarmUI inpainting is separate from InSpatio. Generated results are illustrative unless a real product-fidelity evaluation says otherwise.
 - No model weights, source datasets, personal photos, private credentials, or generated media were added to Git.
+- CI's `npm install` audit currently reports 2 dependency advisories (1 moderate, 1 high). They have not been automatically fixed because an unreviewed force-upgrade could change dependency compatibility; review `npm audit` and apply a tested dependency update before production deployment.
 
 ## Files added or materially changed
 
