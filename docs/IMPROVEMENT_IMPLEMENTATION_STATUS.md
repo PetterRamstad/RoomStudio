@@ -30,7 +30,7 @@ This document follows the proposed implementation plan. It distinguishes code ch
 
 - Added truthful polite status semantics for API messages and accessibility improvements for image previews and mask controls.
 - Added responsive CSS for the before/after comparison and mask controls.
-- The broad information-architecture refactor and automated browser end-to-end suite are **not complete**. They should follow after the new request and mask behavior has been verified.
+- Added top-level Planner and Furniture editor workspace navigation. The controls are hidden by workspace mode rather than unmounted, so source image and mask component state are preserved when switching views. The full information-architecture refinement and automated browser end-to-end suite are **not complete**.
 
 ### Phase D: Recommendations and evaluation
 
@@ -59,5 +59,5 @@ Before merging, manually smoke-test the existing local SwarmUI furniture-replace
 
 - Add or configure browser end-to-end tests once the team chooses a compatible test framework and can regenerate the lockfile reproducibly.
 - Run a structured visual evaluation on a fixed, permission-cleared image/mask set and compare repeated results with the same model, prompts, seeds and configuration.
-- Finish manual accessibility and responsive checks, including high-zoom mask edges and touch input.
+- Finish manual accessibility and responsive checks, including high-zoom mask edges and touch input. Use `docs/SMOKE_TEST_CHECKLIST.md` for the release smoke test.
 - Revisit request deadlines, persistent job reconnection and operational recovery after observing the actual local workflows.
