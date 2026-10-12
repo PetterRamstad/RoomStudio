@@ -81,7 +81,7 @@ def test_worker_retry_requeues_same_failed_job_and_preserves_source_asset(tmp_pa
     Image.new("RGB", (24, 18), "#b7b2a4").save(image, format="PNG")
     room = store.ingest_room(image.getvalue(), "Living room")
     job_id = str(uuid.uuid4())
-    stored_job = store.create_job(
+    store.create_job(
         room["id"], "inspatio-viewpoint", input_asset_id=room["sourceAsset"]["id"],
         metadata={"trajectory": "zoom", "attempt": 1},
         job_id=job_id,
@@ -113,4 +113,5 @@ def test_worker_retry_requeues_same_failed_job_and_preserves_source_asset(tmp_pa
     assert stored_after_retry["metadata"]["attempt"] == 2
     assert worker._queue.get_nowait() == job_id
     assert not old_output.exists()
-    assert worker_module.Path(retried["inputAssetId"] if False else stored_job["id"])  # stable job id remains a string
+    managed_input = worker.output_root / job_id / "source.png"
+    assert managed_input.read_bytes() == store.get_asset_path(room["id"], room["sourceAsset"]["id"]).read_bytes()
