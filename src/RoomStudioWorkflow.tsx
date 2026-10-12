@@ -56,6 +56,8 @@ type DependencyStatus = {
 
 type Props = {
   apiBase: string;
+  apiToken: string;
+  onApiTokenChange: (token: string) => void;
   roomId: string | null;
   onRoomIdChange: (id: string | null) => void;
   sourceImage: string | null;
@@ -68,8 +70,10 @@ type Props = {
   onGeneratedResult: (imageDataUrl: string) => void;
 };
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
+async function requestJsonRaw<T>(url: string, init?: RequestInit, apiToken = ""): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (apiToken.trim()) headers.set("Authorization", "Bearer " + apiToken.trim());
+  const response = await fetch(url, { ...init, headers });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(typeof body.detail === "string" ? body.detail : "Request failed (HTTP " + response.status + ").");
@@ -79,6 +83,8 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export default function RoomStudioWorkflow({
   apiBase,
+  apiToken,
+  onApiTokenChange,
   roomId,
   onRoomIdChange,
   sourceImage,
@@ -123,6 +129,10 @@ export default function RoomStudioWorkflow({
   const [error, setError] = useState("");
 
   const api = useCallback((path: string) => apiBase.replace(/\/$/, "") + path, [apiBase]);
+  const requestJson = useCallback(
+    <T,>(url: string, init?: RequestInit) => requestJsonRaw<T>(url, init, apiToken),
+    [apiToken],
+  );
   const comparisonProducts = (recommendations.length ? recommendations : products).slice(0, 5);
 
   const loadDesignVersions = useCallback(async () => {
