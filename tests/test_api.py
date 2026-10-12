@@ -122,3 +122,27 @@ def test_inspatio_retry_endpoint_reuses_requested_job_id(monkeypatch):
     assert response.status_code == 202
     assert response.json()["jobId"] == job_id
     assert response.json()["attempts"] == 2
+
+
+def test_optional_api_bearer_token_protects_routes(monkeypatch):
+    monkeypatch.setenv("ROOMSTUDIO_API_TOKEN", "test-secret-token")
+
+    missing = client.get("/health")
+    invalid = client.get("/health", headers={"Authorization": "Bearer wrong"})
+    valid = client.get("/health", headers={"Authorization": "Bearer test-secret-token"})
+
+    assert missing.status_code == 401
+    assert invalid.status_code == 401
+    assert valid.status_code == 200
+
+
+def test_cors_preflight_remains_available_when_api_token_is_enabled(monkeypatch):
+    monkeypatch.setenv("ROOMSTUDIO_API_TOKEN", "test-secret-token")
+    response = client.options("/api/rooms", headers={
+        "Origin": "http://localhost:5173",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "authorization,content-type",
+    })
+
+    assert response.status_code == 200
+    assert response.headers.get("access-control-allow-origin") == "http://localhost:5173"
