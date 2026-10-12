@@ -92,11 +92,12 @@ export default function App() {
     try {
       const response = await fetch(`${apiBase}/api/spatial/inspatio/jobs`, {
         method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({sourceImage:photo,trajectory:spatialTrajectory})
+        body:JSON.stringify({sourceImage:photo,trajectory:spatialTrajectory,roomId:roomId || undefined,roomType})
       });
       const initial = await response.json();
       if (!response.ok) throw new Error(typeof initial.detail==="string"?initial.detail:`Could not start InSpatio (HTTP ${response.status}).`);
       setSpatialJob(initial);
+      if (initial.roomId && !roomId) setRoomId(initial.roomId);
       let current = initial;
       while (current.state==="queued" || current.state==="running") {
         await new Promise(resolve=>window.setTimeout(resolve,2500));
