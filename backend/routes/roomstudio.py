@@ -90,6 +90,10 @@ class AgentWorkflowRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=4000)
 
 
+class RoomMaskCreateRequest(BaseModel):
+    maskImage: str = Field(min_length=32, max_length=21_000_000)
+
+
 class VisionDetectRequest(BaseModel):
     roomId: str = Field(min_length=1, max_length=64)
     prompt: str = Field(default="sofa . chair . table . bed . cabinet .", min_length=1, max_length=500)
@@ -165,6 +169,48 @@ def get_persistent_job(job_id: str) -> dict[str, Any]:
 @router.get("/api/vision/status")
 def vision_status() -> dict[str, Any]:
     return VisionService.status()
+
+
+@router.post("/api/rooms/{room_id}/masks", status_code=201)
+def save_reviewed_room_mask(room_id: str, request: RoomMaskCreateRequest) -> dict[str, Any]:
+    store = room_store()
+    room = store.get_room(room_id)
+    if room is None or room.get("sourceAsset") is None:
+        raise HTTPException(status_code=404, detail="Room or source image was not found.")
+    raw, mime = decode_image_data_url(request.maskImage, "maskImage")
+    if mime != "image/png":
+        raise HTTPException(status_code=400, detail="Masks must be PNG images.")
+    from io import BytesIO
+    from PIL import Image, UnidentifiedImageError
+    try:
+        with Image.open(BytesIO(raw)) as mask:
+            mask.verify()
+        with Image.open(BytesIO(raw)) as mask:
+            mask_gray = mask.convert("L")
+            mask_size = mask_gray.size
+            source_path = store.get_asset_path(room_id, room["sourceAsset"]["id"])
+            with Image.open(source_path) as source:
+                source_size = source.size
+            if mask_size != source_size:
+                raise HTTPException(status_code=400, detail="Mask dimensions must match the stored source image.")
+            binary = mask_gray.point(lambda value: 255 if value >= 128 else 0, mode="L")
+            low, high = binary.getextrema()
+            if low == high:
+                raise HTTPException(status_code=400, detail="Mask must include both edited and preserved pixels.")
+            total = mask_size[0] * mask_size[1]
+            foreground = sum(binary.histogram()[1:])
+            if foreground / total >= 0.99 or foreground / total <= 0.0001:
+                raise HTTPException(status_code=400, detail="Mask covers an implausible portion of the image; refine it before replacement.")
+            output = BytesIO()
+            binary.save(output, format="PNG")
+    except HTTPException:
+        raise
+    except (UnidentifiedImageError, OSError) as exc:
+        raise HTTPException(status_code=400, detail="maskImage is not a valid PNG image.") from exc
+    asset = store.save_asset(room_id, output.getvalue(), "segmentation-mask", "image/png",
+                             mask_size[0], mask_size[1])
+    return {"maskAsset": asset, "maskUrl": f"/api/rooms/{room_id}/assets/{asset['id']}",
+            "reviewRequired": True, "message": "Mask saved. Review the target area before replacement."}
 
 
 @router.post("/api/vision/detect")
