@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 type Point = { x: number; y: number };
 type Stroke = { points: Point[]; width: number };
 type CursorPosition = { x: number; y: number } | null;
+type PanPosition = { x: number; y: number };
+type PanStart = { clientX: number; clientY: number; origin: PanPosition };
 
 type Props = {
   imageDataUrl: string;
@@ -18,6 +20,8 @@ export default function ImageMaskEditor({ imageDataUrl, onMaskChange }: Props) {
   const drawingRef = useRef(false);
   const lastPointRef = useRef<Point | null>(null);
   const activeStrokeRef = useRef<Stroke | null>(null);
+  const panDraggingRef = useRef(false);
+  const panStartRef = useRef<PanStart | null>(null);
   const strokesRef = useRef<Stroke[]>([]);
   const redoRef = useRef<Stroke[]>([]);
   const [brushSize, setBrushSize] = useState(36);
@@ -26,6 +30,9 @@ export default function ImageMaskEditor({ imageDataUrl, onMaskChange }: Props) {
   const [undoCount, setUndoCount] = useState(0);
   const [redoCount, setRedoCount] = useState(0);
   const [cursorPosition, setCursorPosition] = useState<CursorPosition>(null);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState<PanPosition>({ x: 0, y: 0 });
+  const [interactionMode, setInteractionMode] = useState<"paint" | "pan">("paint");
 
   useEffect(() => {
     const image = imageRef.current;
@@ -44,6 +51,11 @@ export default function ImageMaskEditor({ imageDataUrl, onMaskChange }: Props) {
       activeStrokeRef.current = null;
       lastPointRef.current = null;
       drawingRef.current = false;
+      panDraggingRef.current = false;
+      panStartRef.current = null;
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      setInteractionMode("paint");
       maskContext.fillStyle = "#000";
       maskContext.fillRect(0, 0, mask.width, mask.height);
       overlayContext.clearRect(0, 0, overlay.width, overlay.height);
@@ -68,8 +80,8 @@ export default function ImageMaskEditor({ imageDataUrl, onMaskChange }: Props) {
       x: (event.clientX - rect.left) * canvas.width / rect.width,
       y: (event.clientY - rect.top) * canvas.height / rect.height,
       scale: canvas.width / rect.width,
-      displayX: event.clientX - rect.left,
-      displayY: event.clientY - rect.top,
+      displayX: (event.clientX - rect.left) / zoom,
+      displayY: (event.clientY - rect.top) / zoom,
     };
   }
 
@@ -129,9 +141,19 @@ export default function ImageMaskEditor({ imageDataUrl, onMaskChange }: Props) {
     if (event.button !== 0) return;
     const canvas = overlayRef.current;
     const mask = maskRef.current;
-    const p = point(event);
-    if (!canvas || !mask || !p) return;
+    if (!canvas || !mask) return;
 
+    if (interactionMode === "pan") {
+      event.preventDefault();
+      try { canvas.setPointerCapture(event.pointerId); } catch { /* pointer already cancelled */ }
+      panDraggingRef.current = true;
+      panStartRef.current = { clientX: event.clientX, clientY: event.clientY, origin: pan };
+      setCursorPosition(null);
+      return;
+    }
+
+    const p = point(event);
+    if (!p) return;
     const overlayContext = canvas.getContext("2d");
     const maskContext = mask.getContext("2d");
     if (!overlayContext || !maskContext) {
@@ -161,6 +183,16 @@ export default function ImageMaskEditor({ imageDataUrl, onMaskChange }: Props) {
   }
 
   function move(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (panDraggingRef.current) {
+      const origin = panStartRef.current;
+      if (origin) {
+        setPan({
+          x: origin.origin.x + event.clientX - origin.clientX,
+          y: origin.origin.y + event.clientY - origin.clientY,
+        });
+      }
+      return;
+    }
     const p = point(event);
     if (!p) return;
     setCursorPosition({ x: p.displayX, y: p.displayY });
@@ -199,8 +231,16 @@ export default function ImageMaskEditor({ imageDataUrl, onMaskChange }: Props) {
   }
 
   function finish(event?: React.PointerEvent<HTMLCanvasElement>) {
-    if (!drawingRef.current) return;
     const canvas = overlayRef.current;
+    if (panDraggingRef.current) {
+      panDraggingRef.current = false;
+      panStartRef.current = null;
+      if (canvas && event && canvas.hasPointerCapture(event.pointerId)) {
+        try { canvas.releasePointerCapture(event.pointerId); } catch { /* already released */ }
+      }
+      return;
+    }
+    if (!drawingRef.current) return;
     drawingRef.current = false;
     lastPointRef.current = null;
     const stroke = activeStrokeRef.current;
@@ -245,6 +285,8 @@ export default function ImageMaskEditor({ imageDataUrl, onMaskChange }: Props) {
 
   function clearMask() {
     drawingRef.current = false;
+    panDraggingRef.current = false;
+    panStartRef.current = null;
     activeStrokeRef.current = null;
     lastPointRef.current = null;
     strokesRef.current = [];
@@ -290,28 +332,40 @@ export default function ImageMaskEditor({ imageDataUrl, onMaskChange }: Props) {
         <span>{overlayOpacity}%</span>
       </label>
       <div className="mask-history-controls">
-        <button type="button" onClick={undo} disabled={!canUndo} aria-label="Undo last mask stroke">Undo</button>
-        <button type="button" onClick={redo} disabled={!canRedo} aria-label="Redo mask stroke">Redo</button>
+        <button type="button" onClick={undo} disabled={!canUndo || drawingRef.current} aria-label="Undo last mask stroke">Undo</button>
+        <button type="button" onClick={redo} disabled={!canRedo || drawingRef.current} aria-label="Redo mask stroke">Redo</button>
         <button type="button" onClick={clearMask}>Clear</button>
       </div>
     </div>
+    <div className="mask-view-controls" aria-label="Mask canvas navigation">
+      <button type="button" onClick={() => setZoom(value => Math.max(1, Number((value - 0.25).toFixed(2))))} disabled={zoom <= 1} aria-label="Zoom out">−</button>
+      <span>{Math.round(zoom * 100)}%</span>
+      <button type="button" onClick={() => setZoom(value => Math.min(3, Number((value + 0.25).toFixed(2))))} disabled={zoom >= 3} aria-label="Zoom in">+</button>
+      <button type="button" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }} aria-label="Fit image to view">Fit</button>
+      <button type="button" aria-pressed={interactionMode === "paint"} className={interactionMode === "paint" ? "active" : ""} onClick={() => setInteractionMode("paint")}>Paint</button>
+      <button type="button" aria-pressed={interactionMode === "pan"} className={interactionMode === "pan" ? "active" : ""} onClick={() => { setInteractionMode("pan"); setCursorPosition(null); }}>Pan</button>
+    </div>
     <div className="mask-image-frame">
-      <img ref={imageRef} src={imageDataUrl} alt="Room to edit" draggable={false} />
-      <canvas
-        ref={overlayRef}
-        aria-label="Paint the furniture to replace"
-        onPointerDown={start}
-        onPointerMove={move}
-        onPointerUp={finish}
-        onPointerCancel={finish}
-        onLostPointerCapture={finish}
-        onPointerLeave={() => { if (!drawingRef.current) setCursorPosition(null); }}
-      />
-      {cursorPosition && <span
-        className="mask-brush-cursor"
-        aria-hidden="true"
-        style={{ left: cursorPosition.x, top: cursorPosition.y, width: brushSize, height: brushSize }}
-      />}
+      <img ref={imageRef} className="mask-image-sizer" src={imageDataUrl} alt="Room to edit" draggable={false} />
+      <div className="mask-image-stage" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}>
+        <img className="mask-source-view" src={imageDataUrl} alt="" aria-hidden="true" draggable={false} />
+        <canvas
+          ref={overlayRef}
+          aria-label={interactionMode === "paint" ? "Paint the furniture to replace" : "Pan the zoomed room image"}
+          style={{ cursor: interactionMode === "pan" ? (panDraggingRef.current ? "grabbing" : "grab") : "crosshair" }}
+          onPointerDown={start}
+          onPointerMove={move}
+          onPointerUp={finish}
+          onPointerCancel={finish}
+          onLostPointerCapture={finish}
+          onPointerLeave={() => { if (!drawingRef.current && !panDraggingRef.current) setCursorPosition(null); }}
+        />
+        {cursorPosition && interactionMode === "paint" && <span
+          className="mask-brush-cursor"
+          aria-hidden="true"
+          style={{ left: cursorPosition.x, top: cursorPosition.y, width: brushSize / zoom, height: brushSize / zoom }}
+        />}
+      </div>
     </div>
     <canvas ref={maskRef} hidden />
     <small role="status">
