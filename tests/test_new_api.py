@@ -80,3 +80,15 @@ def test_agent_workflow_requires_approval(tmp_path, monkeypatch):
     approved = client.post(f"/api/agent/workflows/{created.json()['id']}/approve")
     assert approved.status_code == 200
     assert approved.json()["status"] == "approved"
+
+
+def test_dependency_status_is_informational_and_does_not_load_models():
+    response = client.get("/api/dependencies/status")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["localApi"]["state"] == "reachable"
+    assert body["swarmui"]["state"] in {"reachable", "http_error", "unreachable"}
+    assert body["vision"]["state"] in {"needs_configuration", "ready_for_smoke_test"}
+    assert body["inspatio"]["state"] in {"not_configured", "not_ready", "ready"}
+    assert "not model inference smoke tests" in body["note"]
