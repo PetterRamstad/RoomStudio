@@ -4,7 +4,7 @@ from io import BytesIO
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from backend.app import app, swarmui_url, _data_url, _image_dimensions, _inpainting_output_dimensions, validate_deployment_configuration
+from backend.app import app, swarmui_url, _data_url, _image_dimensions, _inpainting_output_dimensions, _is_loopback_client, validate_deployment_configuration
 
 client = TestClient(app)
 
@@ -122,6 +122,18 @@ def test_inspatio_retry_endpoint_reuses_requested_job_id(monkeypatch):
     assert response.status_code == 202
     assert response.json()["jobId"] == job_id
     assert response.json()["attempts"] == 2
+
+
+def test_local_mode_client_policy_accepts_only_loopback_addresses():
+    from starlette.requests import Request
+
+    loopback = Request({"type": "http", "client": ("127.0.0.1", 8000), "headers": []})
+    ipv6_loopback = Request({"type": "http", "client": ("::1", 8000), "headers": []})
+    remote = Request({"type": "http", "client": ("192.0.2.10", 8000), "headers": []})
+
+    assert _is_loopback_client(loopback)
+    assert _is_loopback_client(ipv6_loopback)
+    assert not _is_loopback_client(remote)
 
 
 def test_remote_deployment_requires_api_token(monkeypatch):
