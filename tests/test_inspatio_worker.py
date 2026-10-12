@@ -1,4 +1,4 @@
-from backend.services.inspatio_worker import InSpatioWorker
+from backend.services.inspatio_worker import worker
 
 
 def test_status_reports_missing_checkpoint_paths(tmp_path, monkeypatch):
@@ -22,7 +22,7 @@ def test_status_reports_missing_checkpoint_paths(tmp_path, monkeypatch):
     monkeypatch.setenv("INSPATIO_WORLD_PYTHON", str(python))
     monkeypatch.setenv("INSPATIO_SCENE_TEMPLATE", str(template))
 
-    status = InSpatioWorker().status()
+    status = worker.status()
 
     assert status["configured"] is True
     assert status["ready"] is False
