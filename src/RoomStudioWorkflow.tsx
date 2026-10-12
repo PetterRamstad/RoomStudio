@@ -508,6 +508,18 @@ export default function RoomStudioWorkflow({
       <div><strong>Room workflow</strong><small>Persistence · vision · catalog · preferences · agent</small></div>
     </div>
     {!apiBase && <p className="wf-hint">Set VITE_API_BASE_URL and start the local API to use project persistence and model tools.</p>}
+    <div className="wf-step wf-api-token">
+      <label>Private API bearer token (optional)
+        <input
+          type="password"
+          autoComplete="off"
+          value={apiToken}
+          onChange={(event) => onApiTokenChange(event.target.value)}
+          placeholder="Enter token only if ROOMSTUDIO_API_TOKEN is configured"
+        />
+      </label>
+      <small>Kept only in this browser session. Do not put a server secret in VITE_API_TOKEN or another public build-time variable.</small>
+    </div>
     <div className="wf-step wf-dependency-status">
       <div className="wf-step-title">Service diagnostics</div>
       <button type="button" disabled={!apiBase || checkingDependencies} onClick={() => void refreshDependencies()}>
