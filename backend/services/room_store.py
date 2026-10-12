@@ -599,6 +599,20 @@ class RoomStore:
                 "approvalRequired": bool(row["approval_required"]), "approved": bool(row["approved"]),
                 "createdAt": row["created_at"], "updatedAt": row["updated_at"]}
 
+    def claim_agent_run_for_execution(self, run_id: str, events: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """Atomically claim an approved run so concurrent requests cannot launch duplicate GPU jobs."""
+        now = utc_now()
+        with self._connection() as conn:
+            cursor = conn.execute(
+                """UPDATE agent_runs
+                   SET status='executing', approved=1, events_json=?, updated_at=?
+                   WHERE id=? AND status='approved' AND approved=1""",
+                (_json(events), now, run_id),
+            )
+            if cursor.rowcount != 1:
+                return None
+        return self.get_agent_run(run_id)
+
     def update_agent_run(self, run_id: str, status: str, approved: bool,
                          events: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         with self._connection() as conn:
