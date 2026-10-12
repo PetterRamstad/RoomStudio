@@ -406,7 +406,7 @@ def retry_inspatio_job(job_id: str) -> dict[str, Any]:
 def get_inspatio_result(job_id: str) -> Response:
     job = worker.get(job_id)
     if not job:
-        raise HTTPException(status_code=404, detail="InSpatio job was not found in this API process.")
+        raise HTTPException(status_code=404, detail="InSpatio job was not found in persistent storage.")
     path = worker.result_path(job_id)
     if not path:
         if job.state in {"queued", "running"}:
