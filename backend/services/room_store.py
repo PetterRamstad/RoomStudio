@@ -190,6 +190,12 @@ class RoomStore:
                    WHERE state='running'""",
                 (interrupted_at, interrupted_at),
             )
+            conn.execute(
+                """UPDATE agent_runs
+                   SET status='failed', approved=0, updated_at=?
+                   WHERE status='executing'""",
+                (interrupted_at,),
+            )
             return int(cursor.rowcount)
 
     def create_room_record(self, room_type: str = "Living room") -> dict[str, Any]:
