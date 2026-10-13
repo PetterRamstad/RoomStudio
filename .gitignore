@@ -2,6 +2,7 @@ node_modules/
 dist/
 .venv/
 venv/
+~/.venvs/roomstudio/
 __pycache__/
 *.py[cod]
 .env
