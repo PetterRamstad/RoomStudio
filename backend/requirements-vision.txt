@@ -1,0 +1,6 @@
+# Optional Grounding DINO + SAM2 Transformers adapter.
+# Install a compatible torch/torchvision build separately from the official PyTorch selector:
+# https://pytorch.org/get-started/locally/
+transformers
+accelerate
+safetensors

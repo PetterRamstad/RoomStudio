@@ -5,6 +5,28 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 export type Item = { id: string; name: string; x: number; z: number; w: number; d: number; color: string };
 type Props = { items: Item[]; width: number; depth: number };
 
+function disposeObjectResources(root: THREE.Object3D) {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  root.traverse((object) => {
+    // Include meshes and other renderables such as GridHelper/LineSegments.
+    const renderable = object as THREE.Object3D & {
+      geometry?: THREE.BufferGeometry;
+      material?: THREE.Material | THREE.Material[];
+    };
+    if (renderable.geometry instanceof THREE.BufferGeometry) {
+      geometries.add(renderable.geometry);
+    }
+    const assigned = renderable.material;
+    const list = Array.isArray(assigned) ? assigned : assigned ? [assigned] : [];
+    list.forEach((material) => {
+      if (material instanceof THREE.Material) materials.add(material);
+    });
+  });
+  geometries.forEach((geometry) => geometry.dispose());
+  materials.forEach((material) => material.dispose());
+}
+
 export default function ThreeRoom({ items, width, depth }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const state = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; group: THREE.Group } | null>(null);
@@ -74,13 +96,7 @@ export default function ThreeRoom({ items, width, depth }: Props) {
         cancelAnimationFrame(frame); observer.disconnect(); controls.dispose(); renderer.dispose();
         if (renderer.domElement.parentElement === element) element.removeChild(renderer.domElement);
         state.current = null;
-        scene.traverse(object => {
-          if (object instanceof THREE.Mesh) {
-            object.geometry.dispose();
-            const mats = Array.isArray(object.material) ? object.material : [object.material];
-            mats.forEach(material => material.dispose());
-          }
-        });
+        disposeObjectResources(scene);
       };
     } catch (error) {
       console.error("Could not initialize the 3D renderer. Check WebGL support.", error);
@@ -92,6 +108,8 @@ export default function ThreeRoom({ items, width, depth }: Props) {
   useEffect(() => {
     const current = state.current;
     if (!current) return;
+    // Group.clear() only detaches meshes; dispose GPU resources first to avoid leaks on edits.
+    disposeObjectResources(current.group);
     current.group.clear();
     items.forEach(item => {
       const material = new THREE.MeshStandardMaterial({ color: item.color, roughness: 0.68 });

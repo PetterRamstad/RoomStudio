@@ -1,5 +1,7 @@
 # RoomStudio
 
+Current phased implementation status and remaining validation gates are recorded in [Phase 0–7 implementation report](docs/PHASE_IMPLEMENTATION_REPORT.md). This branch's additions are tracked in [improvement implementation status](docs/IMPROVEMENT_IMPLEMENTATION_STATUS.md), with a [manual regression smoke-test checklist](docs/SMOKE_TEST_CHECKLIST.md).
+
 A local-first AI interior design and 3D room planning workspace. The frontend runs in a browser, while the API and AI inference run on your own PC. Vercel can host the static frontend, but it does not host your local GPU process.
 
 ## Requirements
@@ -68,6 +70,7 @@ python -m uvicorn backend.app:app --reload --host 127.0.0.1 --port 8000
 
 ## What works
 
+- Separate Planner and Furniture editor workspaces. Switching workspaces preserves the underlying room and editing state.
 - Editable room dimensions and furniture properties
 - Interactive Three.js 3D scene and orbit controls
 - Draggable 2D floor plan
@@ -76,9 +79,50 @@ python -m uvicorn backend.app:app --reload --host 127.0.0.1 --port 8000
 - Backend health and local dataset inventory endpoints
 - Native SwarmUI API integration for text-to-image generation
 - Manual mask painting on an uploaded room photo and SwarmUI inpainting request for targeted furniture replacement
+- Mask Undo/Redo, adjustable overlay opacity, fit-to-view, zoom and pan tools
+- Before/after result reveal, keyboard-accessible image preview, and explicit positive/negative preference feedback
+- CPU-only image quality diagnostic metrics for changes outside the mask and approximate target-color adherence
 - CI checks for frontend build and backend tests
 
 The room is currently assembled from simple geometry. The 3D objects are not yet linked to furniture pixels in an uploaded photo. Manual mask painting is the current bridge between the room photo and the inpainting request.
+
+## Persistent room workflow, vision and catalog
+
+RoomStudio now has a local SQLite store for room projects, assets, processing jobs, product records, preference feedback, design versions, and bounded agent workflow runs. Source photos and model outputs are stored as files under the ignored artifact root, while API responses expose opaque IDs rather than local paths.
+
+Set optional local storage values in `.env.local` if you do not want to use the defaults:
+
+```env
+# Defaults: data/roomstudio.sqlite3 and outputs/roomstudio/
+# ROOMSTUDIO_DB_PATH=D:/RoomStudioData/roomstudio.sqlite3
+# ROOMSTUDIO_ARTIFACT_ROOT=D:/RoomStudioData/artifacts
+ROOMSTUDIO_MAX_UPLOAD_BYTES=15728640
+ROOMSTUDIO_VISION_DEVICE=auto
+```
+
+Main local endpoints:
+- `POST /api/rooms` and `GET /api/rooms`: ingest and list room projects.
+- `GET /api/rooms/{room_id}/assets/{asset_id}`: stream an asset only when it belongs to that room.
+- `GET /api/vision/status`: configuration and package readiness for Grounding DINO and SAM2.
+- `GET /api/dependencies/status`: reports SwarmUI HTTP reachability, vision package/checkpoint configuration, and InSpatio source/checkpoint path status. It does not run expensive inference and does not prove output quality.
+- `POST /api/vision/detect` then `POST /api/vision/segment`: propose furniture boxes and save reviewable masks.
+- `POST /api/rooms/{room_id}/masks`: save a user-painted black/white mask with source-dimension checks.
+- `GET/POST /api/catalog/products`: view or add sourced catalog entries with optional URLs and verified dimensions.
+- `GET /api/catalog/recommendations` and `POST /api/preferences/{profile_id}/feedback`: rank catalog products and update a transparent preference vector from user choices.
+- `scripts/import_furniture_catalog.py`: validate a sourced CSV in dry-run mode, then explicitly opt in to importing valid rows. See [Furniture catalog import](docs/FURNITURE_CATALOG.md).
+- `GET /api/rooms/{room_id}/design-versions`: list saved replacement versions.
+- `POST /api/agent/workflows`, `POST /api/agent/workflows/{run_id}/approve`, and `POST /api/agent/workflows/{run_id}/execute`: create, approve and explicitly execute a registered replacement workflow.
+- `POST /api/rooms/{room_id}/replace`: inpaint from a stored source image, reviewed mask asset and selected catalog product, then save the output as a new design version.
+
+DINO/SAM packages and checkpoints are optional. Readiness checks do not prove that a model can load or produce a useful mask. Configure matching checkpoints, restart the API, and run an actual local smoke test. The manual mask editor remains available when the vision models are not configured.
+
+### Preference recommender and bounded design agent
+
+The first recommender is intentionally transparent and content-based. It learns signed weights for style tags, materials/colors and product categories from explicit comparison feedback. “Prefer this” increases a feature's weight, while “Dislike” and “Not interested” decrease it. Feedback events remain stored separately from the derived vector, and reset deactivates active events without deleting their history. The first five recommendations are reordered deterministically to avoid near-duplicate products when other relevant candidates exist; all ranked candidates remain available after the visible round. This is a simple metadata heuristic, not a learned ranking model. It does not train on the room image dataset implicitly. Product dimensions may be left unknown, but must be explicitly verified before they can be treated as verified constraints.
+
+The design agent currently uses a registered, deterministic tool workflow. It prepares a replacement plan, records a deterministic critic/risk review and an input verifier result, requires user approval, and then atomically claims the workflow before executing the stored-mask inpainting action. Failed/interrupted runs are recorded. It cannot access an arbitrary filesystem path or run shell commands. The agent does not start GPU work merely because a plan is created or approved.
+
+RoomStudio defaults to `ROOMSTUDIO_DEPLOYMENT_MODE=local`: API and asset routes accept only loopback clients, even if Uvicorn was accidentally bound to a non-local interface. Local mode may optionally use `ROOMSTUDIO_API_TOKEN`. For a remote/private-network deployment, set `ROOMSTUDIO_DEPLOYMENT_MODE=remote`, configure a long random `ROOMSTUDIO_API_TOKEN`, and provide explicit allowed origins in `CORS_ORIGINS`. Remote mode refuses to start without a token or with wildcard CORS. Requests then require `Authorization: Bearer <token>`; enter it in the UI only for the current browser session. It is not persisted or bundled into the static build. CORS is not authentication, and this bearer-token gate is not a substitute for HTTPS, a private access layer, or network-level rate limiting.
 
 ## Furniture replacement workflow
 
@@ -90,7 +134,90 @@ The room is currently assembled from simple geometry. The 3D objects are not yet
 
 The backend calls SwarmUI's native `/API/GetNewSession` and `/API/GenerateText2Image` routes. It passes the source image as `initimage` and the user-painted white-on-black mask as `maskimage`, then fetches the generated image from the returned `View/...` path. No ComfyUI workflow export is required.
 
-**Limitations:** mask-based inpainting is not pixel-perfect. The current implementation uses manual masking; Grounding DINO/SAM2 automatic furniture segmentation, confidence checks, iterative mask refinement, and measurable preservation tests are follow-up work. The local dataset is inventoried, not used for training automatically.
+**Limitations:** mask-based inpainting is not pixel-perfect. Grounding DINO/SAM2 proposals are optional, depend on local model availability, and must be reviewed before use. Manual painting remains available if detection or segmentation fails. The local dataset is inventoried, not used for training automatically.
+
+
+## Optional spatial-view exploration with InSpatio
+
+RoomStudio includes an experimental subprocess worker for InSpatio-World 1.5. It keeps InSpatio's Python/CUDA dependencies separate from FastAPI and runs one inference at a time. Upload a room photo and use **Explore room viewpoints** to queue a job and preview the returned MP4.
+
+Configure these values in `.env.local` using the actual paths on your machine:
+
+```env
+INSPATIO_WORLD_ROOT=D:/AI/inspatio-world-v1.5
+INSPATIO_WORLD_PYTHON=D:/AI/inspatio-env/python.exe
+INSPATIO_SCENE_TEMPLATE=D:/AI/inspatio-world-v1.5/examples/image_example_00
+INSPATIO_OUTPUT_ROOT=
+INSPATIO_QUEUE_SIZE=3
+INSPATIO_TIMEOUT_SECONDS=1800
+```
+
+The template needs `scene.json` and `input/view_00.png`; its video frame count and FPS define the preview length. RoomStudio resizes the uploaded photo to the upstream 832x480 input size, then runs `scripts/prepare_inspatio_scene.py` in the isolated InSpatio environment. That preparation invokes the InSpatio checkout's Depth Anything 3 pipeline to estimate a fresh depth map, intrinsics, source camera pose and depth metadata for the uploaded image. It does not reuse the template's depth map for a different photograph.
+
+The worker writes distinct target camera matrices for the `orbit`, `zoom`, and `static` options, runs inference with the freshly prepared scene, stores job state in SQLite and copies the output video into the room's managed artifact store. Completed job status and video assets can be looked up after an API restart. Jobs that were running during a restart are marked interrupted/failed, not silently resumed.
+
+**Limitations:** these viewpoints are exploratory generative views, not metrically accurate room reconstruction or an editable mesh. Monocular depth and camera motion are estimates, and should be evaluated for changing furniture appearance or hallucinated details. The end-to-end preparation and inference path still requires a local smoke test with your actual InSpatio checkout, checkpoint, and GPU environment before it can be considered verified.
+
+Endpoints:
+- `GET /api/spatial/inspatio/status`: worker configuration and queue readiness.
+- `POST /api/spatial/inspatio/jobs`: queue a job with `sourceImage`, `trajectory`, and optional `roomId` / `roomType`.
+- `GET /api/spatial/inspatio/jobs/{job_id}`: inspect state, attempts, elapsed time, errors, logs, and related room/asset IDs.
+- `POST /api/spatial/inspatio/jobs/{job_id}/retry`: explicitly retry a failed job by reusing its job record and original room asset.
+- `GET /api/spatial/inspatio/jobs/{job_id}/result`: stream the completed MP4.
+
+Keep the current SwarmUI furniture-replacement routes independent of InSpatio. For model selection and license considerations, see [Spatial model integration evaluation](docs/SPATIAL_MODEL_INTEGRATION.md).
+
+
+
+
+
+### Optional API bearer authentication
+
+Generate a long random token, store it only in backend `.env.local`, and restart FastAPI:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Copy the generated value to `ROOMSTUDIO_API_TOKEN=...` in the backend `.env.local`. Enter the same value into the RoomStudio UI's password field. The field is held in browser memory only and is cleared on refresh. Never use a `VITE_*` variable for the server token because Vite embeds such values into client assets.
+
+For the default local mode, the backend checks that the connecting client uses a loopback address. If a frontend on another device needs to call the API, configure remote mode and secure the endpoint instead of weakening the local-only policy. Remote mode requires a bearer token and explicit `CORS_ORIGINS`. The backend also rejects requests above `ROOMSTUDIO_MAX_REQUEST_BYTES` (default 45 MiB) when a Content-Length header is present, and validates encoded image length before decoding against `ROOMSTUDIO_MAX_UPLOAD_BYTES` (default 15 MiB per image). Request and upload limits are safety bounds, not rate limiting.
+
+### Opt-in local model smoke tests
+
+After starting the local API and configuring your existing model environments, run the relevant check from the RoomStudio Python environment. These scripts do not download or install model weights and can trigger real GPU inference. When bearer authentication is enabled, also set the same token in your current PowerShell session before running them:
+
+```powershell
+$env:ROOMSTUDIO_API_TOKEN = "<same private token configured in backend .env.local>"
+```
+
+```powershell
+# Grounding DINO detection, SAM2 segmentation, and a saved mask for human review
+.\.venv\Scripts\python.exe scripts\smoke_test_vision.py D:\path\to\room.jpg --prompt "sofa ."
+
+# SwarmUI/SDXL inpainting from a source image and same-size white-edit/black-preserve mask
+.\.venv\Scripts\python.exe scripts\smoke_test_swarmui_inpaint.py D:\path\to\room.jpg D:\path\to\mask.png
+
+# Isolated InSpatio depth/camera preparation and viewpoint-video inference
+.\.venv\Scripts\python.exe scripts\smoke_test_inspatio.py D:\path\to\room.jpg --trajectory orbit
+```
+
+Results default to the ignored `outputs/` directory. The vision script picks the highest-confidence candidate for its first automated segmentation, so review the saved mask before replacement. The InSpatio script polls a persistent job and prints the retry URL on failure. Passing a script is evidence for that particular local model/configuration only, not proof of general quality.
+
+## Inpainting quality regression metrics
+
+Run the CPU-only diagnostic script on a fixed source image, its white-edit/black-preserve mask, and a generated output:
+
+```bash
+python scripts/evaluate_inpainting_quality.py source.jpg mask.png generated.png \
+  --target-color "#006400" \
+  --model "OfficialStableDiffusion/sd_xl_base_1.0" \
+  --seed "unknown" \
+  --prompt "Replace the masked sofa with a distinctly dark green three-seat sofa" \
+  --json-out outputs/evaluation/run-001.json
+```
+
+The report records mask coverage, mean absolute RGB difference and the changed-pixel ratio outside the mask, average RGB in the edited region, optional target-color distance, source/output sizes, and run metadata. If output dimensions differ from the source, the tool resizes the output for metric comparison and marks that fact in the JSON. These measurements can flag regressions, but are not semantic quality scores. Lighting, alignment, shadows, resampling and image-model variation affect the values. Keep the inputs, model/prompt/seed metadata and configuration consistent between runs, and inspect the images visually.
 
 ## Dataset layout
 
