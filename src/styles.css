@@ -172,3 +172,42 @@
 .result-review-grid-single .result-review-image-output{max-width:950px;width:100%;justify-self:center}
 
 @media(max-width:700px){.topbar{gap:7px;padding:0 8px}.workspace-mode-nav{margin-left:auto}.workspace-mode-nav button{padding:6px 7px;font-size:9px;gap:3px}.workspace-mode-nav button svg{display:none}.brand .beta{display:none}.top-actions .avatar{display:none}.top-actions{gap:0}.workspace-mode-photo .main-panel{min-height:calc(100vh - 58px)}}
+
+/* GLB scene interoperability experiment */
+.glb-experiment{margin-top:18px;min-width:0;overflow:hidden}
+.glb-experiment-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.glb-experiment-heading h2{margin:5px 0 6px;font:700 19px Manrope,sans-serif;letter-spacing:-.35px}
+.glb-experiment-heading p{margin:0;color:#77796f;font-size:12px;line-height:1.65;max-width:720px}
+.glb-experiment-icon{display:grid;place-items:center;flex:0 0 42px;height:42px;border-radius:12px;background:#edf1e8;color:#50694c}
+.glb-experiment-actions{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 10px}
+.glb-experiment-actions button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px}
+.glb-experiment-message{padding:10px 12px;border-radius:8px;font-size:12px;line-height:1.5;margin:0 0 14px;overflow-wrap:anywhere}
+.glb-message-info{background:#f3f2ed;color:#65685f}
+.glb-message-success{background:#edf5e9;color:#3e633f}
+.glb-message-error{background:#fff0ed;color:#9c3d30}
+.glb-experiment-preview{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0}
+.glb-viewer-shell{position:relative;min-width:0;min-height:310px;height:clamp(310px,42vw,470px);overflow:hidden;border:1px solid #e7e3da;border-radius:12px;background:#e9e7e0}
+.glb-viewer-canvas{position:absolute;inset:0}
+.glb-viewer-canvas canvas{display:block;width:100%;height:100%;outline:none}
+.glb-viewer-hint{position:absolute;left:12px;bottom:12px;padding:7px 10px;background:#fffdf0dc;border:1px solid #dcd8cf;border-radius:7px;color:#66685f;font-size:10px;pointer-events:none}
+.glb-viewer-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;text-align:center;padding:24px;color:#565a50}
+.glb-viewer-empty span{font-size:12px;color:#77796f}
+.glb-viewer-error{position:absolute;top:12px;left:12px;right:12px;padding:10px;border-radius:8px;background:#fff0ed;color:#9c3d30;font-size:12px}
+.glb-diagnostics{border:1px solid #e7e3da;border-radius:12px;padding:14px;min-width:0}
+.glb-diagnostics-title{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.glb-diagnostics-title>div{display:grid;gap:5px;min-width:0}
+.glb-diagnostics-title strong{font-size:12px;overflow-wrap:anywhere}
+.glb-diagnostics-title button{border:1px solid #e4e0d6;border-radius:7px;background:#fffdf9;width:30px;height:30px;display:grid;place-items:center;color:#65685f;flex-shrink:0}
+.glb-metric-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:14px}
+.glb-metric-grid>div{display:grid;gap:5px;padding:11px 9px;background:#f6f4ef;border-radius:8px;min-width:0}
+.glb-metric-grid span,.glb-dimensions small{font-size:10px;color:#77796f}
+.glb-metric-grid strong{font:700 20px Manrope,sans-serif;color:#30362e}
+.glb-dimensions{display:grid;gap:5px;margin-top:14px;font-size:12px}
+.glb-dimensions span{font-variant-numeric:tabular-nums}
+.glb-object-names{margin-top:14px;border-top:1px solid #e9e5dc;padding-top:12px;font-size:11px;color:#62665c}
+.glb-object-names summary{cursor:pointer;font-weight:600}
+.glb-object-names ul{padding-left:18px;max-height:150px;overflow:auto;overflow-wrap:anywhere;line-height:1.7}
+.glb-experiment-note{display:flex;align-items:flex-start;gap:8px;margin-top:13px;color:#77796f;font-size:11px;line-height:1.6}
+.glb-experiment-note svg{flex-shrink:0;margin-top:2px}
+@media(min-width:1000px){.glb-experiment-preview:has(.glb-diagnostics){grid-template-columns:minmax(0,1.6fr) minmax(230px,.8fr);align-items:stretch}.glb-experiment-preview:has(.glb-diagnostics) .glb-viewer-shell{height:430px}}
+@media(max-width:620px){.glb-experiment-heading h2{font-size:17px}.glb-experiment-actions{display:grid;grid-template-columns:1fr}.glb-experiment-actions button{width:100%}.glb-viewer-shell{height:330px;min-height:280px}.glb-metric-grid{gap:5px}.glb-metric-grid>div{padding:9px 7px}}
