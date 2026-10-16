@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, FileBox, RotateCcw, Upload, X } from "lucide-react";
-import type { Item } from "../../ThreeRoom";
+import type { Item } from "../../services/glb/roomScene";
 import { exportRoomToGlb } from "../../services/glb/exportGlb";
 import { disposeImportedScene, parseGlbFile, type GlbDiagnostics } from "../../services/glb/importGlb";
 import GlbSceneViewer from "./GlbSceneViewer";
