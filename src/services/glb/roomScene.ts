@@ -59,9 +59,17 @@ export function buildRoomScene({ items, width, depth, includeGrid = false }: Roo
     scene.add(mesh);
   });
 
+  scene.add(buildFurnitureGroup(items));
+
+  return scene;
+}
+
+
+export function buildFurnitureGroup(items: Item[]): THREE.Group {
   const furnitureRoot = new THREE.Group();
   furnitureRoot.name = "RoomStudio_Furniture";
   scene.add(furnitureRoot);
+
 
   items.forEach((item) => {
     const furniture = new THREE.Group();
@@ -112,8 +120,7 @@ export function buildRoomScene({ items, width, depth, includeGrid = false }: Roo
     }
     furniture.position.set(item.x, 0, item.z);
   });
-
-  return scene;
+  return furnitureRoot;
 }
 
 export function addRoomLighting(scene: THREE.Scene, width: number, depth: number): void {
