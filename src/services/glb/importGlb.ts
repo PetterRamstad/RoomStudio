@@ -70,12 +70,19 @@ export async function parseGlbFile(file: File): Promise<{ scene: THREE.Group; di
 export function disposeImportedScene(root: THREE.Object3D): void {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
+  const textures = new Set<THREE.Texture>();
   root.traverse((object) => {
     const mesh = object as THREE.Mesh;
     if (mesh.geometry) geometries.add(mesh.geometry);
     const assigned = mesh.material;
-    (Array.isArray(assigned) ? assigned : assigned ? [assigned] : []).forEach((material) => materials.add(material));
+    (Array.isArray(assigned) ? assigned : assigned ? [assigned] : []).forEach((material) => {
+      materials.add(material);
+      Object.values(material).forEach((value) => {
+        if (value instanceof THREE.Texture) textures.add(value);
+      });
+    });
   });
+  textures.forEach((texture) => texture.dispose());
   geometries.forEach((geometry) => geometry.dispose());
   materials.forEach((material) => material.dispose());
 }
