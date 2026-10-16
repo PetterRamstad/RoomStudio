@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { Item } from "./ThreeRoom";
-import { addRoomLighting, buildFurnitureGroup, buildRoomScene } from "./services/glb/roomScene";
+import { addRoomLighting, buildFurnitureGroup, buildRoomScene, type Item } from "./services/glb/roomScene";
 
-export type { Item } from "./ThreeRoom";
+export type { Item } from "./services/glb/roomScene";
 type Props = { items: Item[]; width: number; depth: number };
 
 function disposeObjectResources(root: THREE.Object3D) {
