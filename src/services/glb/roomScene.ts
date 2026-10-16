@@ -68,9 +68,6 @@ export function buildRoomScene({ items, width, depth, includeGrid = false }: Roo
 export function buildFurnitureGroup(items: Item[]): THREE.Group {
   const furnitureRoot = new THREE.Group();
   furnitureRoot.name = "RoomStudio_Furniture";
-  scene.add(furnitureRoot);
-
-
   items.forEach((item) => {
     const furniture = new THREE.Group();
     furniture.name = `Furniture_${safeObjectName(item.name)}`;
