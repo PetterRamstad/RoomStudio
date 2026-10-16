@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { Item } from "../../ThreeRoom";
+export type Item = { id: string; name: string; x: number; z: number; w: number; d: number; color: string };
 
 export type RoomSceneOptions = {
   items: Item[];
