@@ -86,6 +86,8 @@ def evaluate_manifest(manifest_path: str | Path) -> dict[str, Any]:
 
         try:
             target_color_value = case.get("target_color")
+            if target_color_value is not None and not isinstance(target_color_value, str):
+                raise ValueError("target_color must be a six-digit hexadecimal string.")
             target_color = parse_rgb(target_color_value) if target_color_value is not None else None
             metrics = evaluate_paths(
                 _resolve_case_path(manifest_dir, case["source"], "source"),
