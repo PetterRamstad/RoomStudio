@@ -3,6 +3,7 @@ import { Box, Camera, Check, ChevronDown, Download, ImagePlus, Layers3, LayoutGr
 import ThreeRoom, { Item } from "./ThreeRoom";
 import ImageMaskEditor from "./ImageMaskEditor";
 import RoomStudioWorkflow from "./RoomStudioWorkflow";
+import GlbExperimentPanel from "./components/glb-experiment/GlbExperimentPanel";
 import { ApiRequestError, requestBlob, requestJson, waitFor } from "./api/client";
 
 const initialItems: Item[] = [
@@ -346,6 +347,7 @@ export default function App() {
           <div className="canvas-badge"><span className="live-dot"/>{tab==="3d"?"INTERACTIVE 3D SCENE":"EDITABLE FLOOR PLAN"}</div>
           <div className="canvas-toolbar"><button type="button" onClick={()=>{setRoomWidth(5);setRoomDepth(4)}} aria-label="Reset room dimensions" title="Reset room dimensions"><RefreshCw size={15}/></button><span className="toolbar-divider"/><button type="button" onClick={downloadPlan} aria-label="Export room layout" title="Export layout"><Download size={15}/></button></div>
         </div>
+        {activeWorkspace === "planner" && <GlbExperimentPanel items={validItems} width={roomWidth} depth={roomDepth} />}
         {activeWorkspace === "photo" && !result && <section className="photo-editor-empty panel-card" aria-labelledby="photo-empty-title">
           <span className="eyebrow">FURNITURE EDITOR</span>
           <h2 id="photo-empty-title">{photo ? (maskImage ? "Your mask is ready for review" : "Mark the furniture to replace") : "Start with a room photo"}</h2>
