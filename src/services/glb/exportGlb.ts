@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { addRoomLighting, buildRoomScene } from "./roomScene";
-import type { Item } from "../../ThreeRoom";
+import type { Item } from "./roomScene";
 
 export type GlbExportInput = { items: Item[]; width: number; depth: number };
 
