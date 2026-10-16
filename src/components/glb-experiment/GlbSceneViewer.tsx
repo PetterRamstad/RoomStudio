@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { disposeImportedScene } from "../../services/glb/importGlb";
 
 type Props = { scene: THREE.Group | null };
 
