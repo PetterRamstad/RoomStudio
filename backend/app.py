@@ -25,6 +25,7 @@ load_dotenv(ROOT / ".env.local")
 load_dotenv(ROOT / ".env")
 
 from backend.services.inspatio_worker import worker, TRAJECTORIES
+from backend.services.local_paths import interpreter_available, resolve_local_path
 from backend.services.vision import VisionService
 from backend.routes.roomstudio import router as roomstudio_router, room_store as _room_store
 from backend.services.workflow import REGISTERED_TOOLS
@@ -433,11 +434,13 @@ def inspatio_world_status() -> dict[str, Any]:
         return {
             "configured": False,
             "state": "not_configured",
-            "integrationImplemented": False,
+            "integrationImplemented": True,
             "message": "Set INSPATIO_WORLD_ROOT to an isolated InSpatio-World 1.5 checkout to inspect its local readiness.",
         }
 
-    root = Path(raw_root).expanduser()
+    root = resolve_local_path(raw_root)
+    if root is None:
+        return {"configured": False, "state": "not_configured", "integrationImplemented": True}
     if not root.is_dir():
         return {
             "configured": True,
@@ -449,7 +452,7 @@ def inspatio_world_status() -> dict[str, Any]:
 
     required_sources = [
         root / "run_scene_inference.py",
-        root / "inference.py",
+        root / "pipeline" / "depth_estimation.py",
         root / "configs" / "inference_1.3b.yaml",
     ]
     missing_sources = [str(path) for path in required_sources if not path.is_file()]
@@ -464,8 +467,8 @@ def inspatio_world_status() -> dict[str, Any]:
     ]
 
     python_raw = os.getenv("INSPATIO_WORLD_PYTHON", "").strip()
-    python_path = Path(python_raw).expanduser() if python_raw else None
-    python_available = bool(python_path and python_path.is_file())
+    python_path = resolve_local_path(python_raw)
+    python_available = interpreter_available(python_raw)
 
     if missing_sources:
         state = "source_incomplete"
@@ -479,7 +482,7 @@ def inspatio_world_status() -> dict[str, Any]:
     return {
         "configured": True,
         "state": state,
-        "integrationImplemented": False,
+        "integrationImplemented": True,
         "repositoryRoot": str(root),
         "inferencePythonConfigured": bool(python_raw),
         "inferencePythonExists": python_available,

@@ -19,6 +19,13 @@ from typing import Any
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from backend.services.local_paths import (
+    interpreter_available,
+    interpreter_command,
+    resolve_local_path,
+    to_wsl_path,
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_OUTPUT_ROOT = ROOT / "outputs" / "inspatio"
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
@@ -132,9 +139,9 @@ class InSpatioWorker:
         raw_root = os.getenv("INSPATIO_WORLD_ROOT", "").strip()
         raw_python = os.getenv("INSPATIO_WORLD_PYTHON", "").strip()
         raw_template = os.getenv("INSPATIO_SCENE_TEMPLATE", "").strip()
-        root = Path(raw_root).expanduser() if raw_root else None
-        python = Path(raw_python).expanduser() if raw_python else None
-        template = Path(raw_template).expanduser() if raw_template else None
+        root = resolve_local_path(raw_root)
+        python = resolve_local_path(raw_python)
+        template = resolve_local_path(raw_template)
         configured = bool(raw_root and raw_python and raw_template)
         required_sources = [
             root / "run_scene_inference.py" if root else None,
@@ -156,7 +163,7 @@ class InSpatioWorker:
             and (template / "scene.json").is_file()
             and (template / "input" / "view_00.png").is_file()
         )
-        python_ready = bool(python and python.is_file())
+        python_ready = interpreter_available(raw_python)
         ready = bool(configured and not missing_sources and not missing_checkpoints
                      and template_ready and python_ready)
         return {
@@ -166,6 +173,7 @@ class InSpatioWorker:
             "repositoryRoot": str(root) if root else None,
             "pythonConfigured": bool(raw_python),
             "pythonExists": python_ready,
+            "pythonMode": "wsl" if raw_python.startswith("/") else "native",
             "sceneTemplateConfigured": bool(raw_template),
             "sceneTemplateReady": template_ready,
             "missingSourceFiles": missing_sources,
@@ -177,7 +185,8 @@ class InSpatioWorker:
                 "Expected sources and checkpoint paths exist. Run a local inference smoke test before relying on output quality."
                 if ready else
                 "Configure INSPATIO_WORLD_ROOT, INSPATIO_WORLD_PYTHON, and INSPATIO_SCENE_TEMPLATE. Check missingSourceFiles and "
-                "missingCheckpointPaths; the template needs scene.json and input/view_00.png."
+                "missingCheckpointPaths; the template needs scene.json and input/view_00.png. "
+                + ("The configured WSL interpreter could not be executed." if raw_python.startswith("/") and not python_ready else "")
             ),
         }
 
@@ -412,9 +421,16 @@ class InSpatioWorker:
             job.started_at = _now()
         self._persist(job)
         try:
-            root = Path(os.environ["INSPATIO_WORLD_ROOT"]).expanduser().resolve()
-            python = Path(os.environ["INSPATIO_WORLD_PYTHON"]).expanduser().resolve()
-            template = Path(os.environ["INSPATIO_SCENE_TEMPLATE"]).expanduser().resolve()
+            raw_root = os.environ["INSPATIO_WORLD_ROOT"]
+            raw_python = os.environ["INSPATIO_WORLD_PYTHON"]
+            root = resolve_local_path(raw_root)
+            python = resolve_local_path(raw_python)
+            template = resolve_local_path(os.environ["INSPATIO_SCENE_TEMPLATE"])
+            if root is None or python is None or template is None:
+                raise RuntimeError("InSpatio paths are not configured.")
+            root = root.resolve()
+            python = python.resolve()
+            template = template.resolve()
             shutil.copytree(template, scene_dir)
             source = Path(job.input_artifact)
             target_image = scene_dir / "input" / "view_00.png"
@@ -439,13 +455,17 @@ class InSpatioWorker:
                 encoding="utf-8",
             )
             env = os.environ.copy()
-            env["INSPATIO_INFERENCE_PYTHON"] = str(python)
+            env["INSPATIO_INFERENCE_PYTHON"] = raw_python
             env.setdefault("PYTHONUNBUFFERED", "1")
+            python_command, use_wsl = interpreter_command(raw_python)
+            root_argument = to_wsl_path(root) if use_wsl else str(root)
+            scene_argument = to_wsl_path(scene_dir) if use_wsl else str(scene_dir)
+            prepare_script = to_wsl_path(ROOT / "scripts" / "prepare_inspatio_scene.py") if use_wsl else str(ROOT / "scripts" / "prepare_inspatio_scene.py")
 
-            prep_command = [
-                str(python), str(ROOT / "scripts" / "prepare_inspatio_scene.py"),
-                "--inspatio-root", str(root),
-                "--scene-dir", str(scene_dir),
+            prep_command = python_command + [
+                prepare_script,
+                "--inspatio-root", root_argument,
+                "--scene-dir", scene_argument,
                 "--trajectory", job.trajectory,
             ]
             remaining = max(1.0, TIMEOUT_SECONDS - (time.monotonic() - started))
@@ -463,9 +483,10 @@ class InSpatioWorker:
                     "See logTail for details."
                 )
 
-            command = [
-                str(python), str(root / "run_scene_inference.py"),
-                "--scene_dir", str(scene_dir),
+            inference_script = to_wsl_path(root / "run_scene_inference.py") if use_wsl else str(root / "run_scene_inference.py")
+            command = python_command + [
+                inference_script,
+                "--scene_dir", scene_argument,
                 "--depth_mode", "existing",
             ]
             remaining = max(1.0, TIMEOUT_SECONDS - (time.monotonic() - started))
