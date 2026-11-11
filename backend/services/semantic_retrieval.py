@@ -31,11 +31,16 @@ def canonical_object_payload(payload: dict) -> dict:
     RoomStudio stores the canonical category field and keeps the display label.
     """
     normalized = dict(payload)
-    category = normalized.get("category") or normalized.get("label")
-    if not category or not str(category).strip():
+    raw_label = normalized.get("label")
+    raw_category = normalized.get("category") or raw_label
+    if not raw_category or not str(raw_category).strip():
         raise ValueError("Qdrant object payload requires a category or label.")
-    normalized["category"] = str(category).strip().lower()
-    normalized.setdefault("label", str(category).strip())
+
+    category = str(raw_category).strip().lower()
+    label = str(raw_label).strip() if raw_label is not None and str(raw_label).strip() else str(raw_category).strip()
+
+    normalized["category"] = category
+    normalized["label"] = label
     return normalized
 
 
