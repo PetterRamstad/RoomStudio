@@ -49,7 +49,11 @@ The persisted object contract contains:
 The schema is created additively with `CREATE TABLE IF NOT EXISTS`, so
 existing room databases are not rebuilt or deleted. Room reads now include
 their associated objects. Dedicated create, get, list and update methods
-validate metadata and room ownership.
+validate metadata and room ownership. The existing room API now exposes
+`POST/GET /api/rooms/{room_id}/objects`,
+`GET /api/rooms/{room_id}/objects/{object_id}`, and
+`PATCH /api/rooms/{room_id}/objects/{object_id}`. The existing
+`GET /api/rooms/{room_id}` response also includes an `objects` array.
 
 Vectors remain in the optional vector index, while masks and cutouts remain
 in RoomStudio's existing artifact store. SQLite stores only asset references
