@@ -86,6 +86,16 @@ def main() -> int:
             mask_path = args.output_dir / f"mask-{segmentation['maskAsset']['id']}.png"
             mask_path.write_bytes(mask_response.content)
 
+            cutout_asset = segmentation.get("cutoutAsset")
+            cutout_path = None
+            if cutout_asset and cutout_asset.get("id"):
+                cutout_response = client.get(
+                    base + f"/api/rooms/{room['id']}/assets/{cutout_asset['id']}"
+                )
+                cutout_response.raise_for_status()
+                cutout_path = args.output_dir / f"cutout-{cutout_asset['id']}.png"
+                cutout_path.write_bytes(cutout_response.content)
+
             report = {
                 "result": "inference_completed_review_required",
                 "roomId": room["id"],
@@ -105,7 +115,8 @@ def main() -> int:
                 "maskConfidence": segmentation["confidence"],
                 "maskAreaRatio": segmentation["areaRatio"],
                 "maskFile": str(mask_path.resolve()),
-                "warning": "Inspect the saved mask visually before using it for inpainting.",
+                "cutoutFile": str(cutout_path.resolve()) if cutout_path else None,
+                "warning": "Inspect the saved mask and transparent cutout visually before using them for inpainting.",
             }
             print(json.dumps(report, indent=2))
             return 0
