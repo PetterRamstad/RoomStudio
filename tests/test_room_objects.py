@@ -112,3 +112,12 @@ def test_room_object_migration_is_safe_for_existing_database(tmp_path):
     upgraded = RoomStore(database, artifacts)
     assert upgraded.get_room(room["id"])["objects"] == []
     assert upgraded.list_room_objects(room["id"]) == []
+
+
+def test_room_object_update_rejects_null_required_fields(tmp_path):
+    store = RoomStore(tmp_path / "rooms.sqlite3", tmp_path / "artifacts")
+    room = store.create_room_record()
+    obj = store.create_room_object(room["id"], label="Table", category="table")
+
+    with pytest.raises(ValueError, match="cannot be null"):
+        store.update_room_object(obj["id"], room["id"], label=None)
