@@ -24,6 +24,21 @@ def stable_point_id(object_key: str) -> int:
     return int.from_bytes(digest[:8], "big") & ((1 << 63) - 1)
 
 
+def canonical_object_payload(payload: dict) -> dict:
+    """Normalize object metadata before it is written to or filtered in Qdrant.
+
+    Both source experiments used different category keys (label/category).
+    RoomStudio stores the canonical category field and keeps the display label.
+    """
+    normalized = dict(payload)
+    category = normalized.get("category") or normalized.get("label")
+    if not category or not str(category).strip():
+        raise ValueError("Qdrant object payload requires a category or label.")
+    normalized["category"] = str(category).strip().lower()
+    normalized.setdefault("label", str(category).strip())
+    return normalized
+
+
 class ImageEmbedder(Protocol):
     model_name: str
     model_version: str
@@ -118,6 +133,7 @@ class QdrantObjectIndex:
                 f"Embedding has dimension {len(vector)}; expected {self.dimension}."
             )
         self.ensure_collection()
+        normalized_payload = canonical_object_payload(payload)
         self.client.upsert(
             collection_name=self.collection,
             points=[
@@ -125,7 +141,7 @@ class QdrantObjectIndex:
                     id=stable_point_id(f"{room_id}:{object_id}"),
                     vector=vector,
                     payload={
-                        **payload,
+                        **normalized_payload,
                         "room_id": room_id,
                         "object_id": object_id,
                         "embedding_model": EMBEDDING_MODEL,
