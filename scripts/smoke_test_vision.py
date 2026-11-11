@@ -76,6 +76,7 @@ def main() -> int:
             best = max(candidates, key=lambda item: float(item.get("confidence", 0)))
             segment_response = client.post(base + "/api/vision/segment", json={
                 "roomId": room["id"],
+                "objectId": best.get("objectId") or best.get("candidateId"),
                 "box": [best["box"][key] for key in ("x1", "y1", "x2", "y2")],
             })
             segment_response.raise_for_status()
@@ -98,7 +99,9 @@ def main() -> int:
                     "box": item["box"],
                 } for item in candidates],
                 "selectedCandidate": best["candidateId"],
+                "objectId": segmentation.get("object", {}).get("id") if segmentation.get("object") else best.get("objectId"),
                 "maskAssetId": segmentation["maskAsset"]["id"],
+                "cutoutAssetId": (segmentation.get("cutoutAsset") or {}).get("id"),
                 "maskConfidence": segmentation["confidence"],
                 "maskAreaRatio": segmentation["areaRatio"],
                 "maskFile": str(mask_path.resolve()),
