@@ -4,7 +4,7 @@ import base64
 import binascii
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, Response
@@ -105,6 +105,40 @@ class AgentWorkflowRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=4000)
 
 
+class RoomObjectCreateRequest(BaseModel):
+    label: str = Field(min_length=1, max_length=120)
+    category: str = Field(min_length=1, max_length=80)
+    source_asset_id: str | None = Field(default=None, alias="sourceAssetId", max_length=64)
+    confidence: float | None = Field(default=None, ge=0, le=1)
+    bbox: dict[str, float] = Field(default_factory=dict)
+    coordinate_space: Literal["pixels", "normalized"] = Field(default="pixels", alias="coordinateSpace")
+    mask_asset_id: str | None = Field(default=None, alias="maskAssetId", max_length=64)
+    cutout_asset_id: str | None = Field(default=None, alias="cutoutAssetId", max_length=64)
+    attributes: dict[str, Any] = Field(default_factory=dict)
+    embedding_status: Literal["pending", "ready", "failed", "skipped"] = Field(default="pending", alias="embeddingStatus")
+    embedding_model: str | None = Field(default=None, alias="embeddingModel", max_length=240)
+    embedding_version: str | None = Field(default=None, alias="embeddingVersion", max_length=120)
+    embedding_dimension: int | None = Field(default=None, alias="embeddingDimension", ge=1)
+    pipeline_version: str = Field(default="1", alias="pipelineVersion", min_length=1, max_length=80)
+
+
+class RoomObjectUpdateRequest(BaseModel):
+    label: str | None = Field(default=None, min_length=1, max_length=120)
+    category: str | None = Field(default=None, min_length=1, max_length=80)
+    source_asset_id: str | None = Field(default=None, alias="sourceAssetId", max_length=64)
+    confidence: float | None = Field(default=None, ge=0, le=1)
+    bbox: dict[str, float] | None = None
+    coordinate_space: Literal["pixels", "normalized"] | None = Field(default=None, alias="coordinateSpace")
+    mask_asset_id: str | None = Field(default=None, alias="maskAssetId", max_length=64)
+    cutout_asset_id: str | None = Field(default=None, alias="cutoutAssetId", max_length=64)
+    attributes: dict[str, Any] | None = None
+    embedding_status: Literal["pending", "ready", "failed", "skipped"] | None = Field(default=None, alias="embeddingStatus")
+    embedding_model: str | None = Field(default=None, alias="embeddingModel", max_length=240)
+    embedding_version: str | None = Field(default=None, alias="embeddingVersion", max_length=120)
+    embedding_dimension: int | None = Field(default=None, alias="embeddingDimension", ge=1)
+    pipeline_version: str | None = Field(default=None, alias="pipelineVersion", min_length=1, max_length=80)
+
+
 class RoomMaskCreateRequest(BaseModel):
     maskImage: str = Field(min_length=32, max_length=21_000_000)
 
@@ -149,6 +183,52 @@ def get_room(room_id: str) -> dict[str, Any]:
     if room is None:
         raise HTTPException(status_code=404, detail="Room was not found.")
     return room
+
+
+@router.post("/api/rooms/{room_id}/objects", status_code=201)
+def create_room_object(room_id: str, request: RoomObjectCreateRequest) -> dict[str, Any]:
+    try:
+        return room_store().create_room_object(room_id, **request.model_dump())
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/api/rooms/{room_id}/objects")
+def list_room_objects(
+    room_id: str,
+    category: str | None = None,
+    embedding_status: Literal["pending", "ready", "failed", "skipped"] | None = Query(default=None, alias="embeddingStatus"),
+    limit: int = Query(default=500, ge=1, le=2000),
+) -> dict[str, Any]:
+    store = room_store()
+    if store.get_room(room_id) is None:
+        raise HTTPException(status_code=404, detail="Room was not found.")
+    return {"objects": store.list_room_objects(
+        room_id, category=category, embedding_status=embedding_status, limit=limit
+    )}
+
+
+@router.get("/api/rooms/{room_id}/objects/{object_id}")
+def get_room_object(room_id: str, object_id: str) -> dict[str, Any]:
+    result = room_store().get_room_object(object_id, room_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Room object was not found.")
+    return result
+
+
+@router.patch("/api/rooms/{room_id}/objects/{object_id}")
+def update_room_object(
+    room_id: str, object_id: str, request: RoomObjectUpdateRequest
+) -> dict[str, Any]:
+    updates = request.model_dump(exclude_unset=True)
+    try:
+        return room_store().update_room_object(object_id, room_id, **updates)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/api/rooms/{room_id}/assets/{asset_id}")
