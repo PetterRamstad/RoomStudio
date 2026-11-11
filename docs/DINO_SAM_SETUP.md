@@ -44,6 +44,30 @@ Use the actual paths and filenames that exist on your machine. Do not assume the
 - Do not load large vision models at API import time. Load them lazily on the first vision request, cache the initialized predictor, and expose readiness/error status through the API.
 - Run the segmentation stage at the input image's native dimensions; resize masks back to the original image dimensions before sending them to inpainting.
 
+## Persistent room-object lifecycle
+
+The detection and segmentation endpoints are connected to the additive `room_objects` table.
+
+1. `POST /api/vision/detect` runs Grounding DINO against the room's immutable source asset.
+2. Each valid candidate is persisted with a stable UUID, source asset ID, pixel-coordinate bounding box, confidence, category, model metadata, prompt, and pipeline version.
+3. Repeated scans of the same source image reconcile candidates against existing detections with the same label and a bounding-box IoU of at least 0.65. This preserves IDs when boxes shift slightly while avoiding automatic merging of clearly separate instances.
+4. The response includes `objectId` on every candidate and a persisted `objects` collection. The UI uses this ID when requesting segmentation.
+5. `POST /api/vision/segment` accepts the optional `objectId`. When supplied, the backend loads the stored bounding box rather than trusting a changed client box, verifies that the object belongs to the room's current source asset, and persists the normalized binary mask.
+6. For a linked object, the backend also creates a transparent PNG cutout from the original source photo and updates the object's mask/cutout asset references plus segmentation confidence, model, and job metadata.
+7. `GET /api/rooms/{room_id}/objects` returns the persisted objects after a page reload or API restart. The workflow panel now displays the saved object and segmentation state.
+
+Segmentation remains a proposal, not an approval. The UI still requires the user to inspect the mask before using it for inpainting. Existing manual-mask routes and older segmentation requests without `objectId` remain supported. Assets are room-scoped and the object API rejects references to assets from another room.
+
+### Object-pipeline regression tests
+
+The deterministic tests use temporary SQLite databases, synthetic images, and a mocked vision model. They cover repeated-detection ID stability, mask/cutout persistence, and cross-room object rejection without loading model weights:
+
+```powershell
+.\\.venv\\Scripts\\python.exe -m pytest tests/test_room_objects.py tests/test_vision_object_persistence.py tests/test_semantic_retrieval.py tests/test_preference_learning.py -q
+```
+
+These tests verify persistence and API orchestration, not Grounding DINO/SAM2 inference quality or GPU compatibility. Run `scripts/smoke_test_vision.py` separately after the local model configuration is ready.
+
 ## Hardware note
 
 The RTX 4090 is capable hardware for this pipeline, but actual VRAM usage depends on model variants, precision, input resolution, and whether SDXL is still loaded in SwarmUI. Avoid keeping multiple large models resident unnecessarily. A sequential pipeline (DINO detection, SAM segmentation, then SwarmUI inpainting) is the safer first implementation.
