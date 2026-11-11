@@ -99,7 +99,7 @@ def _persist_detection_candidates(
     persisted: list[dict[str, Any]] = []
 
     for candidate in candidates:
-        label = str(candidate.get("label", "")).strip().rstrip(".")
+        label = str(candidate.get("label", "")).strip().rstrip(".").strip()
         box = candidate.get("box") or {}
         if not label or set(box) != {"x1", "y1", "x2", "y2"}:
             raise ValueError("Vision detection returned an invalid label or bounding box.")
