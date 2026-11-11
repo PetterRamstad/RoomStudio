@@ -4,6 +4,7 @@ import base64
 import hmac
 import ipaddress
 import os
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -112,17 +113,19 @@ class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-app = FastAPI(title="RoomStudio Local API", version="0.4.0")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Validate deployment security configuration when the API starts."""
+    validate_deployment_configuration()
+    yield
+
+
+app = FastAPI(title="RoomStudio Local API", version="0.4.0", lifespan=lifespan)
 origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if x.strip()]
 app.include_router(roomstudio_router)
 app.add_middleware(APIKeyMiddleware)
 app.add_middleware(RequestSizeLimitMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False, allow_methods=["GET", "POST", "PATCH", "OPTIONS"], allow_headers=["Content-Type", "Authorization"])
-
-
-@app.on_event("startup")
-def _validate_startup_configuration() -> None:
-    validate_deployment_configuration()
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 DEFAULT_SWARMUI_URL = "http://127.0.0.1:7801"
