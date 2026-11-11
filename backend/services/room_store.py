@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import os
 import sqlite3
 import uuid
@@ -99,6 +100,29 @@ class RoomStore:
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_assets_room ON assets(room_id, created_at);
+                CREATE TABLE IF NOT EXISTS room_objects (
+                    id TEXT PRIMARY KEY,
+                    room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+                    source_asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+                    label TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    confidence REAL,
+                    bbox_json TEXT NOT NULL DEFAULT '{}',
+                    coordinate_space TEXT NOT NULL DEFAULT 'pixels',
+                    mask_asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+                    cutout_asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+                    attributes_json TEXT NOT NULL DEFAULT '{}',
+                    embedding_status TEXT NOT NULL DEFAULT 'pending',
+                    embedding_model TEXT,
+                    embedding_version TEXT,
+                    embedding_dimension INTEGER,
+                    pipeline_version TEXT NOT NULL DEFAULT '1',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_room_objects_room ON room_objects(room_id, created_at);
+                CREATE INDEX IF NOT EXISTS idx_room_objects_category ON room_objects(room_id, category);
+                CREATE INDEX IF NOT EXISTS idx_room_objects_embedding ON room_objects(embedding_status);
                 CREATE TABLE IF NOT EXISTS processing_jobs (
                     id TEXT PRIMARY KEY,
                     room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
@@ -275,7 +299,11 @@ class RoomStore:
             assets = conn.execute(
                 "SELECT * FROM assets WHERE room_id = ? ORDER BY created_at", (room_id,)
             ).fetchall()
+            objects = conn.execute(
+                "SELECT * FROM room_objects WHERE room_id = ? ORDER BY created_at, id", (room_id,)
+            ).fetchall()
         asset_dicts = [self._asset_dict(row) for row in assets]
+        object_dicts = [self._object_dict(row) for row in objects]
         source_id = room["source_asset_id"]
         source = next((asset for asset in asset_dicts if asset["id"] == source_id), None)
         return {
@@ -285,6 +313,7 @@ class RoomStore:
             "updatedAt": room["updated_at"],
             "sourceAsset": source,
             "assets": asset_dicts,
+            "objects": object_dicts,
         }
 
     def list_rooms(self, limit: int = 100) -> list[dict[str, Any]]:
@@ -302,6 +331,236 @@ class RoomStore:
             "mimeType": row["mime_type"], "width": row["width"], "height": row["height"],
             "sha256": row["sha256"], "createdAt": row["created_at"],
         }
+
+    @staticmethod
+    def _object_dict(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "roomId": row["room_id"],
+            "sourceAssetId": row["source_asset_id"],
+            "label": row["label"],
+            "category": row["category"],
+            "confidence": row["confidence"],
+            "bbox": _read_json(row["bbox_json"], {}),
+            "coordinateSpace": row["coordinate_space"],
+            "maskAssetId": row["mask_asset_id"],
+            "cutoutAssetId": row["cutout_asset_id"],
+            "attributes": _read_json(row["attributes_json"], {}),
+            "embeddingStatus": row["embedding_status"],
+            "embeddingModel": row["embedding_model"],
+            "embeddingVersion": row["embedding_version"],
+            "embeddingDimension": row["embedding_dimension"],
+            "pipelineVersion": row["pipeline_version"],
+            "createdAt": row["created_at"],
+            "updatedAt": row["updated_at"],
+        }
+
+    @staticmethod
+    def _validate_object_fields(
+        *,
+        label: str,
+        category: str,
+        confidence: float | None,
+        bbox: dict[str, Any] | None,
+        coordinate_space: str,
+        embedding_status: str,
+        embedding_model: str | None,
+        embedding_version: str | None,
+        embedding_dimension: int | None,
+        pipeline_version: str,
+    ) -> tuple[str, str, float | None, dict[str, float], str]:
+        if label is None or category is None:
+            raise ValueError("Object label and category cannot be null.")
+        label = str(label).strip()
+        category = str(category).strip().lower()
+        if not label or len(label) > 120:
+            raise ValueError("Object label must contain 1 to 120 characters.")
+        if not category or len(category) > 80:
+            raise ValueError("Object category must contain 1 to 80 characters.")
+        if confidence is not None:
+            confidence = float(confidence)
+            if not 0.0 <= confidence <= 1.0:
+                raise ValueError("Object confidence must be between 0 and 1.")
+        if coordinate_space not in {"pixels", "normalized"}:
+            raise ValueError("coordinateSpace must be pixels or normalized.")
+        if bbox is not None and not isinstance(bbox, dict):
+            raise ValueError("bbox must be an object.")
+        box = bbox or {}
+        if box:
+            if set(box) != {"x1", "y1", "x2", "y2"}:
+                raise ValueError("bbox must contain x1, y1, x2, and y2.")
+            try:
+                box = {key: float(box[key]) for key in ("x1", "y1", "x2", "y2")}
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Bounding-box coordinates must be numeric.") from exc
+            if not all(math.isfinite(value) for value in box.values()):
+                raise ValueError("Bounding-box coordinates must be finite.")
+            if box["x2"] <= box["x1"] or box["y2"] <= box["y1"]:
+                raise ValueError("Bounding-box maximum coordinates must exceed minimum coordinates.")
+            if coordinate_space == "normalized" and any(
+                value < 0.0 or value > 1.0 for value in box.values()
+            ):
+                raise ValueError("Normalized bounding-box coordinates must be between 0 and 1.")
+        if embedding_status not in {"pending", "ready", "failed", "skipped"}:
+            raise ValueError("Unsupported embedding status.")
+        if embedding_status == "ready" and (
+            not embedding_model or not embedding_version or not embedding_dimension or int(embedding_dimension) < 1
+        ):
+            raise ValueError("Ready embeddings require model, version, and positive dimension metadata.")
+        if embedding_dimension is not None and int(embedding_dimension) < 1:
+            raise ValueError("Embedding dimension must be positive.")
+        pipeline_version = str(pipeline_version).strip()
+        if not pipeline_version or len(pipeline_version) > 80:
+            raise ValueError("Pipeline version must contain 1 to 80 characters.")
+        return label, category, confidence, box, pipeline_version
+
+    def create_room_object(
+        self,
+        room_id: str,
+        *,
+        label: str,
+        category: str,
+        source_asset_id: str | None = None,
+        confidence: float | None = None,
+        bbox: dict[str, Any] | None = None,
+        coordinate_space: str = "pixels",
+        mask_asset_id: str | None = None,
+        cutout_asset_id: str | None = None,
+        attributes: dict[str, Any] | None = None,
+        embedding_status: str = "pending",
+        embedding_model: str | None = None,
+        embedding_version: str | None = None,
+        embedding_dimension: int | None = None,
+        pipeline_version: str = "1",
+        object_id: str | None = None,
+    ) -> dict[str, Any]:
+        label, category, confidence, box, pipeline_version = self._validate_object_fields(
+            label=label, category=category, confidence=confidence, bbox=bbox,
+            coordinate_space=coordinate_space, embedding_status=embedding_status,
+            embedding_model=embedding_model, embedding_version=embedding_version,
+            embedding_dimension=embedding_dimension, pipeline_version=pipeline_version,
+        )
+        if not isinstance(attributes or {}, dict):
+            raise ValueError("Object attributes must be a JSON object.")
+        object_id = str(uuid.UUID(object_id)) if object_id else str(uuid.uuid4())
+        now = utc_now()
+        with self._connection() as conn:
+            if conn.execute("SELECT 1 FROM rooms WHERE id=?", (room_id,)).fetchone() is None:
+                raise KeyError("Room was not found.")
+            for asset_id in (source_asset_id, mask_asset_id, cutout_asset_id):
+                if asset_id is not None and conn.execute(
+                    "SELECT 1 FROM assets WHERE id=? AND room_id=?", (asset_id, room_id)
+                ).fetchone() is None:
+                    raise ValueError("Object assets must belong to the selected room.")
+            try:
+                conn.execute(
+                    """INSERT INTO room_objects(
+                        id, room_id, source_asset_id, label, category, confidence, bbox_json,
+                        coordinate_space, mask_asset_id, cutout_asset_id, attributes_json,
+                        embedding_status, embedding_model, embedding_version, embedding_dimension,
+                        pipeline_version, created_at, updated_at
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        object_id, room_id, source_asset_id, label, category, confidence, _json(box),
+                        coordinate_space, mask_asset_id, cutout_asset_id, _json(attributes or {}),
+                        embedding_status, embedding_model, embedding_version, embedding_dimension,
+                        pipeline_version, now, now,
+                    ),
+                )
+                conn.execute("UPDATE rooms SET updated_at=? WHERE id=?", (now, room_id))
+            except sqlite3.IntegrityError as exc:
+                raise ValueError("Object ID already exists or object data violates storage constraints.") from exc
+        return self.get_room_object(object_id, room_id)
+
+    def get_room_object(self, object_id: str, room_id: str | None = None) -> dict[str, Any] | None:
+        query = "SELECT * FROM room_objects WHERE id=?"
+        params: list[Any] = [object_id]
+        if room_id is not None:
+            query += " AND room_id=?"
+            params.append(room_id)
+        with self._connection() as conn:
+            row = conn.execute(query, params).fetchone()
+        return self._object_dict(row) if row else None
+
+    def list_room_objects(
+        self,
+        room_id: str,
+        *,
+        category: str | None = None,
+        embedding_status: str | None = None,
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        query = "SELECT * FROM room_objects WHERE room_id=?"
+        params: list[Any] = [room_id]
+        if category:
+            query += " AND category=?"
+            params.append(category.strip().lower())
+        if embedding_status:
+            query += " AND embedding_status=?"
+            params.append(embedding_status)
+        query += " ORDER BY created_at, id LIMIT ?"
+        params.append(max(1, min(int(limit), 2000)))
+        with self._connection() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [self._object_dict(row) for row in rows]
+
+    def update_room_object(self, object_id: str, room_id: str, **updates: Any) -> dict[str, Any]:
+        allowed = {
+            "label", "category", "confidence", "bbox", "coordinate_space", "mask_asset_id",
+            "cutout_asset_id", "attributes", "embedding_status", "embedding_model",
+            "embedding_version", "embedding_dimension", "pipeline_version", "source_asset_id",
+        }
+        unknown = set(updates) - allowed
+        if unknown:
+            raise ValueError(f"Unsupported object fields: {', '.join(sorted(unknown))}.")
+        current = self.get_room_object(object_id, room_id)
+        if current is None:
+            raise KeyError("Room object was not found.")
+        merged = {
+            "label": current["label"], "category": current["category"],
+            "confidence": current["confidence"], "bbox": current["bbox"],
+            "coordinate_space": current["coordinateSpace"], "embedding_status": current["embeddingStatus"],
+            "embedding_model": current["embeddingModel"], "embedding_version": current["embeddingVersion"],
+            "embedding_dimension": current["embeddingDimension"], "pipeline_version": current["pipelineVersion"],
+        }
+        merged.update(updates)
+        label, category, confidence, box, pipeline_version = self._validate_object_fields(
+            label=merged["label"], category=merged["category"], confidence=merged["confidence"],
+            bbox=merged["bbox"], coordinate_space=merged["coordinate_space"],
+            embedding_status=merged["embedding_status"], embedding_model=merged["embedding_model"],
+            embedding_version=merged["embedding_version"], embedding_dimension=merged["embedding_dimension"],
+            pipeline_version=merged["pipeline_version"],
+        )
+        attributes = updates.get("attributes", current["attributes"])
+        if not isinstance(attributes, dict):
+            raise ValueError("Object attributes must be a JSON object.")
+        asset_values = {
+            "source_asset_id": updates.get("source_asset_id", current["sourceAssetId"]),
+            "mask_asset_id": updates.get("mask_asset_id", current["maskAssetId"]),
+            "cutout_asset_id": updates.get("cutout_asset_id", current["cutoutAssetId"]),
+        }
+        now = utc_now()
+        with self._connection() as conn:
+            for asset_id in asset_values.values():
+                if asset_id is not None and conn.execute(
+                    "SELECT 1 FROM assets WHERE id=? AND room_id=?", (asset_id, room_id)
+                ).fetchone() is None:
+                    raise ValueError("Object assets must belong to the selected room.")
+            conn.execute(
+                """UPDATE room_objects SET source_asset_id=?, label=?, category=?, confidence=?,
+                   bbox_json=?, coordinate_space=?, mask_asset_id=?, cutout_asset_id=?, attributes_json=?,
+                   embedding_status=?, embedding_model=?, embedding_version=?, embedding_dimension=?,
+                   pipeline_version=?, updated_at=? WHERE id=? AND room_id=?""",
+                (
+                    asset_values["source_asset_id"], label, category, confidence, _json(box),
+                    merged["coordinate_space"], asset_values["mask_asset_id"], asset_values["cutout_asset_id"],
+                    _json(attributes), merged["embedding_status"], merged["embedding_model"],
+                    merged["embedding_version"], merged["embedding_dimension"], pipeline_version,
+                    now, object_id, room_id,
+                ),
+            )
+            conn.execute("UPDATE rooms SET updated_at=? WHERE id=?", (now, room_id))
+        return self.get_room_object(object_id, room_id)  # type: ignore[return-value]
 
     def get_asset_path(self, room_id: str, asset_id: str) -> Path:
         with self._connection() as conn:
