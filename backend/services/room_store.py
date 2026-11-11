@@ -369,6 +369,8 @@ class RoomStore:
         embedding_dimension: int | None,
         pipeline_version: str,
     ) -> tuple[str, str, float | None, dict[str, float], str]:
+        if label is None or category is None:
+            raise ValueError("Object label and category cannot be null.")
         label = str(label).strip()
         category = str(category).strip().lower()
         if not label or len(label) > 120:
@@ -381,9 +383,11 @@ class RoomStore:
                 raise ValueError("Object confidence must be between 0 and 1.")
         if coordinate_space not in {"pixels", "normalized"}:
             raise ValueError("coordinateSpace must be pixels or normalized.")
+        if bbox is not None and not isinstance(bbox, dict):
+            raise ValueError("bbox must be an object.")
         box = bbox or {}
         if box:
-            if not isinstance(box, dict) or set(box) != {"x1", "y1", "x2", "y2"}:
+            if set(box) != {"x1", "y1", "x2", "y2"}:
                 raise ValueError("bbox must contain x1, y1, x2, and y2.")
             try:
                 box = {key: float(box[key]) for key in ("x1", "y1", "x2", "y2")}
