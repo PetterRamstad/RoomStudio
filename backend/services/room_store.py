@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import os
 import sqlite3
 import uuid
@@ -388,7 +389,7 @@ class RoomStore:
                 box = {key: float(box[key]) for key in ("x1", "y1", "x2", "y2")}
             except (TypeError, ValueError) as exc:
                 raise ValueError("Bounding-box coordinates must be numeric.") from exc
-            if not all(__import__("math").isfinite(value) for value in box.values()):
+            if not all(math.isfinite(value) for value in box.values()):
                 raise ValueError("Bounding-box coordinates must be finite.")
             if box["x2"] <= box["x1"] or box["y2"] <= box["y1"]:
                 raise ValueError("Bounding-box maximum coordinates must exceed minimum coordinates.")
