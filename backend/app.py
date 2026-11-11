@@ -117,7 +117,7 @@ origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "http://localhost:5173,h
 app.include_router(roomstudio_router)
 app.add_middleware(APIKeyMiddleware)
 app.add_middleware(RequestSizeLimitMiddleware)
-app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False, allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["Content-Type", "Authorization"])
+app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False, allow_methods=["GET", "POST", "PATCH", "OPTIONS"], allow_headers=["Content-Type", "Authorization"])
 
 
 @app.on_event("startup")
