@@ -20,3 +20,28 @@ def test_optional_dependencies_are_not_loaded_at_module_import():
     from backend.services import semantic_retrieval
 
     assert semantic_retrieval.EMBEDDING_DIMENSION == 768
+
+
+
+def test_qdrant_payload_normalizes_category_and_preserves_display_label():
+    from backend.services.semantic_retrieval import canonical_object_payload
+
+    normalized = canonical_object_payload({"label": " Sofa ", "room_type": "living room"})
+    assert normalized["category"] == "sofa"
+    assert normalized["label"] == "Sofa"
+    assert normalized["room_type"] == "living room"
+
+
+def test_qdrant_payload_accepts_canonical_category():
+    from backend.services.semantic_retrieval import canonical_object_payload
+
+    normalized = canonical_object_payload({"category": " Seating "})
+    assert normalized["category"] == "seating"
+    assert normalized["label"] == "Seating"
+
+
+def test_qdrant_payload_rejects_missing_category():
+    from backend.services.semantic_retrieval import canonical_object_payload
+
+    with pytest.raises(ValueError, match="category or label"):
+        canonical_object_payload({"room_id": "room-1"})
