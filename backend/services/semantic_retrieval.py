@@ -25,22 +25,27 @@ def stable_point_id(object_key: str) -> int:
 
 
 def canonical_object_payload(payload: dict) -> dict:
-    """Normalize object metadata before it is written to or filtered in Qdrant.
-
-    Both source experiments used different category keys (label/category).
-    RoomStudio stores the canonical category field and keeps the display label.
-    """
+    """Normalize object metadata before writing to or filtering in Qdrant."""
     normalized = dict(payload)
+
     raw_label = normalized.get("label")
     raw_category = normalized.get("category") or raw_label
+
     if not raw_category or not str(raw_category).strip():
-        raise ValueError("Qdrant object payload requires a category or label.")
+        raise ValueError(
+            "Qdrant object payload requires a category or label."
+        )
 
     category = str(raw_category).strip().lower()
-    label = str(raw_label).strip() if raw_label is not None and str(raw_label).strip() else str(raw_category).strip()
+
+    if raw_label is not None and str(raw_label).strip():
+        label = str(raw_label).strip()
+    else:
+        label = str(raw_category).strip()
 
     normalized["category"] = category
     normalized["label"] = label
+
     return normalized
 
 
