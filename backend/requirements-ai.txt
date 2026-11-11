@@ -1,0 +1,6 @@
+# Optional dependencies for semantic object retrieval.
+# Install separately from requirements.txt to keep the base RoomStudio setup light.
+qdrant-client>=1.15,<2
+torch>=2.6,<3
+transformers>=4.49,<5
+Pillow>=11,<13
