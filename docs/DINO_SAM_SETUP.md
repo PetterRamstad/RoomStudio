@@ -63,7 +63,7 @@ Segmentation remains a proposal, not an approval. The UI still requires the user
 The deterministic tests use temporary SQLite databases, synthetic images, and a mocked vision model. They cover repeated-detection ID stability, mask/cutout persistence, and cross-room object rejection without loading model weights:
 
 ```powershell
-.\\.venv\\Scripts\\python.exe -m pytest tests/test_room_objects.py tests/test_vision_object_persistence.py tests/test_semantic_retrieval.py tests/test_preference_learning.py -q
+.\.venv\Scripts\python.exe -m pytest tests/test_room_objects.py tests/test_vision_object_persistence.py tests/test_semantic_retrieval.py tests/test_preference_learning.py -q
 ```
 
 These tests verify persistence and API orchestration, not Grounding DINO/SAM2 inference quality or GPU compatibility. Run `scripts/smoke_test_vision.py` separately after the local model configuration is ready.
@@ -92,13 +92,13 @@ Run this only after the model inventory and checkpoint/configuration paths have 
    git switch feature/object-pipeline-persistence
    git pull --ff-only origin feature/object-pipeline-persistence
    npm ci
-   .\\.venv\\Scripts\\python.exe -m pip install -r backend\\requirements.txt
+   .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
    ```
 
 2. Inventory the local models. Confirm that the Grounding DINO config/checkpoint and SAM2 config/checkpoint are a matching set before using them:
 
    ```powershell
-   .\\.venv\\Scripts\\python.exe scripts\\model_manager.py inventory
+   .\.venv\Scripts\python.exe scripts\model_manager.py inventory
    ```
 
 3. Set the actual paths in `.env.local`, restart the API, and check:
@@ -111,7 +111,7 @@ Run this only after the model inventory and checkpoint/configuration paths have 
 4. With the API running, execute a real inference test using a local room image:
 
    ```powershell
-   .\\.venv\\Scripts\\python.exe scripts\\smoke_test_vision.py "D:\\path\\to\\room.jpg" --prompt "sofa ."
+   .\.venv\Scripts\python.exe scripts\smoke_test_vision.py "D:\path\to\room.jpg" --prompt "sofa ."
    ```
 
    If bearer authentication is enabled, set `$env:ROOMSTUDIO_API_TOKEN` in the same PowerShell session first. The script saves the binary mask and, when available, the transparent cutout under `outputs/vision-smoke-test`. Inspect both files visually.
@@ -123,8 +123,8 @@ Run this only after the model inventory and checkpoint/configuration paths have 
 7. Run the deterministic regression suite again:
 
    ```powershell
-   .\\.venv\\Scripts\\python.exe -m compileall -q backend scripts
-   .\\.venv\\Scripts\\python.exe -m pytest -q
+   .\.venv\Scripts\python.exe -m compileall -q backend scripts
+   .\.venv\Scripts\python.exe -m pytest -q
    npm run build
    ```
 
