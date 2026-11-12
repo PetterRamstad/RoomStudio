@@ -387,7 +387,7 @@ export default function RoomStudioWorkflow({
           result.object as RoomObject,
         ]);
       }
-      setMessage("Segmentation created and saved to the room object (confidence " + result.confidence.toFixed(2) +
+      setMessage("Segmentation created and saved to the room object (match score " + result.confidence.toFixed(2) +
         "). Check the mask preview. It is not used until you click a replacement action.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Segmentation failed.");
@@ -645,9 +645,9 @@ export default function RoomStudioWorkflow({
           return <button
             key={item.candidateId}
             type="button"
-            aria-label={`Select ${item.label}, confidence ${Math.round(item.confidence * 100)} percent`}
+            aria-label={`Select ${item.label}, similarity score ${Math.round(item.confidence * 100)} percent`}
             aria-pressed={active}
-            title={`${item.label} · ${Math.round(item.confidence * 100)}%`}
+            title={`${item.label} · match score ${Math.round(item.confidence * 100)}%`}
             onClick={() => setSelectedDetection(item)}
             disabled={busy}
             style={{
@@ -666,7 +666,7 @@ export default function RoomStudioWorkflow({
         })}
       </div>}
       {detections.map((item) => <div className="wf-detection" key={item.candidateId} style={{ border: selectedDetection?.candidateId === item.candidateId ? "1px solid #4f8a5b" : undefined }}>
-        <span>{item.label} · {(item.confidence * 100).toFixed(0)}%</span>
+        <span>{item.label} · match score {(item.confidence * 100).toFixed(0)}%</span>
         <button type="button" disabled={busy} onClick={() => void segmentFurniture(item)}>Segment</button>
       </div>)}
       {maskUrl && <div className="wf-mask">
@@ -683,7 +683,7 @@ export default function RoomStudioWorkflow({
         {roomObjects.map((item) => {
           const segmentation = item.attributes?.segmentation as { status?: string; confidence?: number } | undefined;
           return <div className="wf-detection" key={item.id}>
-            <span>{item.label} · {item.confidence == null ? "confidence unavailable" : (item.confidence * 100).toFixed(0) + "%"}
+            <span>{item.label} · {item.confidence == null ? "match score unavailable" : "match score " + (item.confidence * 100).toFixed(0) + "%"}
               <small> · {item.maskAssetId ? "mask saved" : "awaiting segmentation"}{item.cutoutAssetId ? " · cutout saved" : ""}{segmentation?.status ? " · " + segmentation.status : ""}</small>
             </span>
           </div>;

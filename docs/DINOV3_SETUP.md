@@ -4,7 +4,7 @@ RoomStudio's active vision pipeline uses Meta's official DINOv3 ViT-L/16 backbon
 with the released dino.txt text-alignment head. Grounding DINO and SAM2 are no
 longer loaded by the application.
 
-The model produces text-aligned patch maps. RoomStudio groups connected
+The model produces text-aligned patch cosine similarities. RoomStudio groups connected
 high-scoring patches into selectable furniture candidates, derives bounding
 boxes, and converts the selected region into a full-resolution proposal mask.
 Because the native patch grid is lower resolution than the room photograph,
