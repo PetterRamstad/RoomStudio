@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-import importlib.util
-import inspect
 import importlib.metadata
+import importlib.util
 import os
+import re
+from collections import deque
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -13,221 +15,56 @@ from backend.services.local_paths import resolve_local_path
 
 
 class VisionNotReady(RuntimeError):
-    """Raised when the optional local vision models are not configured or loadable."""
+    """Raised when DINOv3/dino.txt is not configured or cannot run."""
 
 
 class VisionService:
-    """Lazy Grounding DINO + SAM2 adapters.
+    """Lazy Meta DINOv3 + dino.txt open-vocabulary patch segmentation."""
 
-    Supports both Hugging Face Transformers snapshots (including safetensors
-    snapshots from the standard local cache) and the native checkpoint/config
-    pairs supported by the original RoomStudio implementation. Model weights
-    are only loaded when an inference request is made.
-    """
-
-    _MODEL_SPECS = {
-        "grounding_dino": {
-            "env": "GROUNDING_DINO_MODEL_PATH",
-            "cache_dir": "models--IDEA-Research--grounding-dino-tiny",
-        },
-        "sam2": {
-            "env": "SAM2_MODEL_PATH",
-            "cache_dir": "models--facebook--sam2.1-hiera-small",
-        },
-    }
+    MODEL_NAME = "dinov3_vitl16_dinotxt_tet1280d20h24l"
+    INPUT_LONG_SIDE = 518
+    PATCH_SIZE = 16
 
     def __init__(self) -> None:
-        self._dino_backend: str | None = None
-        self._detector: Any | None = None
-        self._detector_processor: Any | None = None
-        self._detector_predict: Any | None = None
-        self._load_image: Any | None = None
-        self._dino_description: str | None = None
-
-        self._sam_backend: str | None = None
-        self._sam_model: Any | None = None
-        self._sam_processor: Any | None = None
-        self._sam_predictor: Any | None = None
-        self._sam_description: str | None = None
+        self._model: Any | None = None
+        self._tokenizer: Any | None = None
+        self._description = "Meta DINOv3 ViT-L/16 + dino.txt"
 
     @staticmethod
-    def _is_transformers_snapshot(path: Path) -> bool:
-        if not path.is_dir() or not (path / "config.json").is_file():
-            return False
-        return any(
-            (path / filename).is_file()
-            for filename in ("model.safetensors", "pytorch_model.bin", "model.safetensors.index.json")
-        )
-
-    @staticmethod
-    def _cache_roots() -> list[Path]:
-        roots: list[Path] = []
-
-        # These variables generally point directly to the Hub cache directory.
-        for name in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE"):
-            raw = os.getenv(name, "").strip()
-            if raw:
-                path = resolve_local_path(raw)
-                if path is not None:
-                    roots.append(path)
-
-        # HF_HOME points to the Hugging Face home directory, usually one level
-        # above "hub". Accommodate installations that point it directly at hub.
-        raw_hf_home = os.getenv("HF_HOME", "").strip()
-        if raw_hf_home:
-            home_path = resolve_local_path(raw_hf_home)
-            if home_path is None:
-                home_path = Path(raw_hf_home).expanduser()
-            roots.append(home_path if home_path.name.lower() == "hub" else home_path / "hub")
-            roots.append(home_path)
-
-        roots.append(Path.home() / ".cache" / "huggingface" / "hub")
-
-        unique: list[Path] = []
-        seen: set[str] = set()
-        for path in roots:
-            try:
-                key = str(path.resolve()).casefold()
-            except OSError:
-                key = str(path).casefold()
-            if key not in seen:
-                seen.add(key)
-                unique.append(path)
-        return unique
+    def _path(name: str) -> Path | None:
+        raw = os.getenv(name, "").strip()
+        return resolve_local_path(raw) if raw else None
 
     @classmethod
-    def _resolve_hf_model_path(cls, env_name: str, cache_directory: str) -> Path | None:
-        """Resolve an explicit local snapshot path, or discover it in HF's cache.
-
-        Explicit paths are authoritative: a bad explicit value is reported as
-        misconfiguration rather than silently selecting a different snapshot.
-        """
-        configured = os.getenv(env_name, "").strip()
-        if configured:
-            path = resolve_local_path(configured)
-            return path if cls._is_transformers_snapshot(path) else None
-
-        for root in cls._cache_roots():
-            snapshots = root / cache_directory / "snapshots"
-            if not snapshots.is_dir():
-                continue
-            try:
-                candidates = [
-                    path for path in snapshots.iterdir()
-                    if path.is_dir() and cls._is_transformers_snapshot(path)
-                ]
-            except OSError:
-                continue
-            if candidates:
-                # Normally each model has one active cached snapshot. If several
-                # exist, prefer the most recently modified snapshot directory.
-                candidates.sort(key=lambda item: item.stat().st_mtime, reverse=True)
-                return candidates[0]
-        return None
-
-    @staticmethod
-    def _legacy_dino_paths() -> tuple[str, str]:
-        return (
-            os.getenv("GROUNDING_DINO_CONFIG", "").strip(),
-            os.getenv("GROUNDING_DINO_CHECKPOINT", "").strip(),
-        )
-
-    @staticmethod
-    def _legacy_sam_paths() -> tuple[str, str]:
-        return (
-            os.getenv("SAM2_CONFIG", "").strip(),
-            os.getenv("SAM2_CHECKPOINT", "").strip(),
-        )
+    def _configured_paths(cls) -> dict[str, Path | None]:
+        return {
+            "dinov3Repo": cls._path("DINOV3_REPO_PATH"),
+            "dinov3Backbone": cls._path("DINOV3_BACKBONE_WEIGHTS"),
+            "dinotxtHead": cls._path("DINOV3_DINOTXT_WEIGHTS"),
+            "bpeVocabulary": cls._path("DINOV3_BPE_PATH"),
+        }
 
     @classmethod
     def status(cls) -> dict[str, Any]:
-        dino_hf = cls._resolve_hf_model_path(
-            cls._MODEL_SPECS["grounding_dino"]["env"],
-            cls._MODEL_SPECS["grounding_dino"]["cache_dir"],
-        )
-        sam_hf = cls._resolve_hf_model_path(
-            cls._MODEL_SPECS["sam2"]["env"],
-            cls._MODEL_SPECS["sam2"]["cache_dir"],
-        )
-
-        dino_config, dino_checkpoint = cls._legacy_dino_paths()
-        sam_config, sam_checkpoint = cls._legacy_sam_paths()
-        dino_native = bool(
-            dino_config and Path(dino_config).is_file()
-            and dino_checkpoint and Path(dino_checkpoint).is_file()
-        )
-        sam_native = bool(
-            sam_config and Path(sam_config).is_file()
-            and sam_checkpoint and Path(sam_checkpoint).is_file()
-        )
-
+        paths = cls._configured_paths()
+        repo = paths["dinov3Repo"]
+        readable = {
+            "dinov3Repo": bool(repo and (repo / "hubconf.py").is_file()
+                               and (repo / "dinov3" / "hub" / "dinotxt.py").is_file()),
+            "dinov3Backbone": bool(paths["dinov3Backbone"] and paths["dinov3Backbone"].is_file()
+                                   and os.access(paths["dinov3Backbone"], os.R_OK)),
+            "dinotxtHead": bool(paths["dinotxtHead"] and paths["dinotxtHead"].is_file()
+                                and os.access(paths["dinotxtHead"], os.R_OK)),
+            "bpeVocabulary": bool(paths["bpeVocabulary"] and paths["bpeVocabulary"].is_file()
+                                  and os.access(paths["bpeVocabulary"], os.R_OK)),
+        }
         packages = {
             "torch": importlib.util.find_spec("torch") is not None,
-            "transformers": importlib.util.find_spec("transformers") is not None,
-            "groundingdino": importlib.util.find_spec("groundingdino") is not None,
-            "sam2": importlib.util.find_spec("sam2") is not None,
+            "numpy": importlib.util.find_spec("numpy") is not None,
         }
-        dino_ready = (
-            (dino_hf is not None and packages["torch"] and packages["transformers"])
-            or (dino_native and packages["torch"] and packages["groundingdino"])
-        )
-        sam_ready = (
-            (sam_hf is not None and packages["torch"] and packages["transformers"])
-            or (sam_native and packages["torch"] and packages["sam2"])
-        )
-
-        return {
-            "configured": {
-                "groundingDino": dino_hf is not None or dino_native,
-                "sam2": sam_hf is not None or sam_native,
-            },
-            "modelBackends": {
-                "groundingDino": (
-                    "transformers" if dino_hf is not None
-                    else "native" if dino_native else None
-                ),
-                "sam2": (
-                    "transformers" if sam_hf is not None
-                    else "native" if sam_native else None
-                ),
-            },
-            "packagesAvailable": packages,
-            "device": os.getenv("ROOMSTUDIO_VISION_DEVICE", "auto"),
-            "resolvedModelPaths": {
-                "groundingDino": str(dino_hf) if dino_hf else None,
-                "sam2": str(sam_hf) if sam_hf else None,
-            },
-            "modelFilesReadable": {
-                "groundingDino": cls._snapshot_readable(dino_hf),
-                "sam2": cls._snapshot_readable(sam_hf),
-            },
-            "versions": cls._package_versions(),
-            "state": "ready_for_smoke_test" if dino_ready and sam_ready else "needs_configuration",
-            "message": (
-                "Local model files and loader packages were found. This is a readiness check only; run inference and review the masks."
-                if dino_ready and sam_ready
-                else (
-                    "Configure a local Transformers snapshot (GROUNDING_DINO_MODEL_PATH / SAM2_MODEL_PATH, or standard Hugging Face cache) "
-                    "and install torch plus transformers, or configure matching native checkpoint/config pairs and packages."
-                )
-            ),
-        }
-
-    @staticmethod
-    def _snapshot_readable(path: Path | None) -> bool:
-        if path is None:
-            return False
-        required = [path / "config.json"]
-        weights = [path / name for name in ("model.safetensors", "pytorch_model.bin", "model.safetensors.index.json")]
-        try:
-            return all(item.is_file() and os.access(item, os.R_OK) for item in required + [next(item for item in weights if item.is_file())])
-        except (OSError, StopIteration):
-            return False
-
-    @staticmethod
-    def _package_versions() -> dict[str, str | None]:
+        ready = all(readable.values()) and all(packages.values())
         versions: dict[str, str | None] = {}
-        for package in ("torch", "transformers", "huggingface_hub"):
+        for package in ("torch", "numpy"):
             try:
                 versions[package] = importlib.metadata.version(package)
             except importlib.metadata.PackageNotFoundError:
@@ -239,7 +76,25 @@ class VisionService:
             versions["cudaAvailable"] = str(bool(torch.cuda.is_available())).lower()
         except (ImportError, RuntimeError):
             versions.update({"cuda": None, "gpu": None, "cudaAvailable": "false"})
-        return versions
+        return {
+            "configured": {"dinov3": all(readable.values())},
+            "model": cls.MODEL_NAME,
+            "modelBackends": {"vision": "dinov3-dinotxt"},
+            "packagesAvailable": packages,
+            "device": os.getenv("ROOMSTUDIO_VISION_DEVICE", "auto"),
+            "resolvedModelPaths": {key: str(value) if value else None for key, value in paths.items()},
+            "modelFilesReadable": readable,
+            "versions": versions,
+            "state": "ready_for_smoke_test" if ready else "needs_configuration",
+            "message": (
+                "DINOv3 code, backbone, dino.txt head, vocabulary and runtime packages were found. "
+                "This is a readiness check only; run inference and inspect the proposed masks."
+                if ready else
+                "Configure DINOV3_REPO_PATH, DINOV3_BACKBONE_WEIGHTS, DINOV3_DINOTXT_WEIGHTS "
+                "and DINOV3_BPE_PATH, then install the optional vision requirements. "
+                "Meta model weights require acceptance of Meta's DINOv3 license."
+            ),
+        }
 
     @staticmethod
     def _device() -> str:
@@ -252,339 +107,237 @@ class VisionService:
         except ImportError:
             return "cpu"
 
-    def _load_dino(self) -> None:
-        hf_path = self._resolve_hf_model_path(
-            self._MODEL_SPECS["grounding_dino"]["env"],
-            self._MODEL_SPECS["grounding_dino"]["cache_dir"],
-        )
-        if hf_path is not None:
-            try:
-                import torch
-                from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
+    def _load_model(self) -> None:
+        paths = self._configured_paths()
+        missing = [name for name, path in paths.items() if path is None or not path.exists()]
+        if missing:
+            raise VisionNotReady(
+                "DINOv3 is not configured. Missing paths: " + ", ".join(missing)
+                + ". See docs/DINOV3_SETUP.md."
+            )
+        repo = paths["dinov3Repo"]
+        if not (repo / "hubconf.py").is_file():
+            raise VisionNotReady(f"DINOV3_REPO_PATH is not a DINOv3 checkout: {repo}")
+        for name in ("dinov3Backbone", "dinotxtHead", "bpeVocabulary"):
+            if not paths[name].is_file():
+                raise VisionNotReady(f"Configured DINOv3 file does not exist: {paths[name]}")
+        try:
+            import torch
+            self._model, self._tokenizer = torch.hub.load(
+                str(repo), self.MODEL_NAME, source="local",
+                weights=str(paths["dinotxtHead"]),
+                backbone_weights=str(paths["dinov3Backbone"]),
+                bpe_path_or_url=str(paths["bpeVocabulary"]),
+            )
+            self._model = self._model.to(self._device()).eval()
+        except Exception as exc:
+            self._model = None
+            self._tokenizer = None
+            raise VisionNotReady(
+                f"Could not load Meta DINOv3/dino.txt: {type(exc).__name__}: {exc}"
+            ) from exc
 
-                self._detector_processor = AutoProcessor.from_pretrained(
-                    str(hf_path), local_files_only=True
-                )
-                self._detector = AutoModelForZeroShotObjectDetection.from_pretrained(
-                    str(hf_path), local_files_only=True
-                ).to(self._device())
-                self._detector.eval()
-                self._dino_backend = "transformers"
-                self._dino_description = hf_path.name
-                return
-            except Exception as exc:
-                raise VisionNotReady(
-                    f"Could not load the cached Grounding DINO Transformers model at {hf_path}: "
-                    f"{type(exc).__name__}: {exc}"
-                ) from exc
+    @staticmethod
+    def _parse_labels(prompt: str) -> list[str]:
+        labels: list[str] = []
+        for part in re.split(r"[\n,;.!?]+", prompt):
+            for phrase in re.split(r"\s+(?:and|or)\s+", part, flags=re.IGNORECASE):
+                label = re.sub(r"^(?:a|an|the)\s+", "", phrase.strip(), flags=re.IGNORECASE)
+                if label and label.casefold() not in {item.casefold() for item in labels}:
+                    labels.append(label)
+        return labels[:32]
 
-        config, checkpoint = self._legacy_dino_paths()
-        config_path = resolve_local_path(config)
-        checkpoint_path = resolve_local_path(checkpoint)
-        if config_path and checkpoint_path and config_path.is_file() and checkpoint_path.is_file():
-            try:
-                from groundingdino.util.inference import load_image, load_model, predict
+    def _prepare_image(self, image: Image.Image):
+        import numpy as np
+        import torch
+        width, height = image.size
+        scale = self.INPUT_LONG_SIDE / max(width, height)
+        rw = max(self.PATCH_SIZE, round(width * scale / self.PATCH_SIZE) * self.PATCH_SIZE)
+        rh = max(self.PATCH_SIZE, round(height * scale / self.PATCH_SIZE) * self.PATCH_SIZE)
+        resized = image.resize((rw, rh), Image.Resampling.BICUBIC)
+        array = np.asarray(resized, dtype=np.float32) / 255.0
+        tensor = torch.from_numpy(array).permute(2, 0, 1).unsqueeze(0)
+        mean = torch.tensor((0.485, 0.456, 0.406), dtype=tensor.dtype).view(1, 3, 1, 1)
+        std = torch.tensor((0.229, 0.224, 0.225), dtype=tensor.dtype).view(1, 3, 1, 1)
+        return ((tensor - mean) / std).to(self._device()), rw // 16, rh // 16
 
-                self._detector = load_model(str(config_path), str(checkpoint_path), device=self._device())
-                self._detector_predict = predict
-                self._load_image = load_image
-                self._dino_backend = "native"
-                self._dino_description = checkpoint_path.name
-                return
-            except Exception as exc:
-                raise VisionNotReady(
-                    f"Could not load Grounding DINO from the configured native pair: "
-                    f"{type(exc).__name__}: {exc}"
-                ) from exc
+    def _patch_scores(self, image: Image.Image, labels: list[str]):
+        import numpy as np
+        import torch
+        if self._model is None or self._tokenizer is None:
+            self._load_model()
+        tensor, grid_w, grid_h = self._prepare_image(image)
+        tokens = self._tokenizer.tokenize(labels).to(self._device())
+        try:
+            with torch.inference_mode():
+                if self._device() == "cuda":
+                    with torch.autocast(device_type="cuda", dtype=torch.float16):
+                        _, patch_tokens, _ = self._model.encode_image_with_patch_tokens(tensor, normalize=True)
+                        text_features = self._model.encode_text(tokens, normalize=True)
+                else:
+                    _, patch_tokens, _ = self._model.encode_image_with_patch_tokens(tensor, normalize=True)
+                    text_features = self._model.encode_text(tokens, normalize=True)
+                patch_tokens = torch.nn.functional.normalize(patch_tokens.float(), dim=-1)
+                text_features = torch.nn.functional.normalize(text_features.float(), dim=-1)
+                scale = self._model.logit_scale.detach().float().exp()
+                scores = torch.sigmoid(scale * torch.matmul(patch_tokens[0], text_features.T))
+                scores = scores.transpose(0, 1).reshape(len(labels), grid_h, grid_w)
+                return scores.detach().cpu().numpy().astype(np.float32)
+        except Exception as exc:
+            raise VisionNotReady(
+                f"DINOv3/dino.txt inference failed: {type(exc).__name__}: {exc}"
+            ) from exc
 
-        raise VisionNotReady(
-            "Grounding DINO is not configured. No compatible local Hugging Face snapshot was found. "
-            "Set GROUNDING_DINO_MODEL_PATH to the snapshot directory, or set "
-            "GROUNDING_DINO_CONFIG and GROUNDING_DINO_CHECKPOINT for a native checkpoint/config pair."
-        )
+    @staticmethod
+    def _components(binary) -> list[list[tuple[int, int]]]:
+        import numpy as np
+        height, width = binary.shape
+        visited = np.zeros((height, width), dtype=bool)
+        components: list[list[tuple[int, int]]] = []
+        for y in range(height):
+            for x in range(width):
+                if not binary[y, x] or visited[y, x]:
+                    continue
+                queue = deque([(y, x)])
+                visited[y, x] = True
+                component: list[tuple[int, int]] = []
+                while queue:
+                    cy, cx = queue.popleft()
+                    component.append((cy, cx))
+                    for dy in (-1, 0, 1):
+                        for dx in (-1, 0, 1):
+                            ny, nx = cy + dy, cx + dx
+                            if dy == dx == 0:
+                                continue
+                            if 0 <= ny < height and 0 <= nx < width and binary[ny, nx] and not visited[ny, nx]:
+                                visited[ny, nx] = True
+                                queue.append((ny, nx))
+                components.append(component)
+        return components
 
-    def _load_sam(self) -> None:
-        hf_path = self._resolve_hf_model_path(
-            self._MODEL_SPECS["sam2"]["env"],
-            self._MODEL_SPECS["sam2"]["cache_dir"],
-        )
-        if hf_path is not None:
-            try:
-                from transformers import Sam2Model, Sam2Processor
+    @staticmethod
+    def _component_box(component: list[tuple[int, int]], grid_w: int, grid_h: int,
+                       image_w: int, image_h: int) -> dict[str, float]:
+        ys = [point[0] for point in component]
+        xs = [point[1] for point in component]
+        return {
+            "x1": round(min(xs) / grid_w * image_w, 2),
+            "y1": round(min(ys) / grid_h * image_h, 2),
+            "x2": round((max(xs) + 1) / grid_w * image_w, 2),
+            "y2": round((max(ys) + 1) / grid_h * image_h, 2),
+        }
 
-                self._sam_processor = Sam2Processor.from_pretrained(
-                    str(hf_path), local_files_only=True
-                )
-                self._sam_model = Sam2Model.from_pretrained(
-                    str(hf_path), local_files_only=True
-                ).to(self._device())
-                self._sam_model.eval()
-                self._sam_backend = "transformers"
-                self._sam_description = hf_path.name
-                return
-            except Exception as exc:
-                raise VisionNotReady(
-                    f"Could not load the cached SAM2 Transformers model at {hf_path}: "
-                    f"{type(exc).__name__}: {exc}"
-                ) from exc
-
-        config, checkpoint = self._legacy_sam_paths()
-        config_path = resolve_local_path(config)
-        checkpoint_path = resolve_local_path(checkpoint)
-        if config_path and checkpoint_path and config_path.is_file() and checkpoint_path.is_file():
-            try:
-                from sam2.build_sam import build_sam2
-                from sam2.sam2_image_predictor import SAM2ImagePredictor
-
-                model = build_sam2(str(config_path), str(checkpoint_path), device=self._device())
-                self._sam_predictor = SAM2ImagePredictor(model)
-                self._sam_backend = "native"
-                self._sam_description = checkpoint_path.name
-                return
-            except Exception as exc:
-                raise VisionNotReady(
-                    f"Could not load SAM2 from the configured native pair: "
-                    f"{type(exc).__name__}: {exc}"
-                ) from exc
-
-        raise VisionNotReady(
-            "SAM2 is not configured. No compatible local Hugging Face snapshot was found. "
-            "Set SAM2_MODEL_PATH to the snapshot directory, or set SAM2_CONFIG and SAM2_CHECKPOINT "
-            "for a native checkpoint/config pair."
-        )
+    @staticmethod
+    def _box_iou(a: dict[str, float], b: dict[str, float]) -> float:
+        x1, y1 = max(a["x1"], b["x1"]), max(a["y1"], b["y1"])
+        x2, y2 = min(a["x2"], b["x2"]), min(a["y2"], b["y2"])
+        inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+        aa = max(0.0, a["x2"] - a["x1"]) * max(0.0, a["y2"] - a["y1"])
+        ba = max(0.0, b["x2"] - b["x1"]) * max(0.0, b["y2"] - b["y1"])
+        union = aa + ba - inter
+        return inter / union if union else 0.0
 
     @staticmethod
     def _rank_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Sort detections consistently and suppress near-identical same-label boxes."""
-        ranked = sorted(candidates, key=lambda item: (-float(item.get("confidence", 0.0)), str(item.get("label", "")).casefold(), float(item.get("box", {}).get("y1", 0.0)), float(item.get("box", {}).get("x1", 0.0))))
+        ranked = sorted(candidates, key=lambda item: (
+            -float(item["confidence"]), str(item["label"]).casefold(),
+            float(item["box"]["y1"]), float(item["box"]["x1"])
+        ))
         kept: list[dict[str, Any]] = []
         for candidate in ranked:
-            box = candidate.get("box", {})
-            label = str(candidate.get("label", "")).strip().casefold()
-            x1, y1, x2, y2 = (float(box.get(key, 0.0)) for key in ("x1", "y1", "x2", "y2"))
-            if x2 <= x1 or y2 <= y1:
+            if any(candidate["label"].casefold() == prior["label"].casefold()
+                   and VisionService._box_iou(candidate["box"], prior["box"]) >= 0.92
+                   for prior in kept):
                 continue
-            duplicate = False
-            for prior in kept:
-                if label != str(prior.get("label", "")).strip().casefold():
-                    continue
-                other = prior["box"]
-                ox1, oy1, ox2, oy2 = (float(other[key]) for key in ("x1", "y1", "x2", "y2"))
-                intersection = max(0.0, min(x2, ox2) - max(x1, ox1)) * max(0.0, min(y2, oy2) - max(y1, oy1))
-                union = (x2 - x1) * (y2 - y1) + (ox2 - ox1) * (oy2 - oy1) - intersection
-                if union > 0 and intersection / union >= 0.92:
-                    duplicate = True
-                    break
-            if not duplicate:
-                kept.append(candidate)
+            kept.append(candidate)
             if len(kept) >= 100:
                 break
         return kept
 
-    def detect(
-        self,
-        image_path: str | Path,
-        prompt: str,
-        box_threshold: float = 0.30,
-        text_threshold: float = 0.25,
-    ) -> list[dict[str, Any]]:
-        if not prompt.strip():
+    def detect(self, image_path: str | Path, prompt: str, box_threshold: float = 0.30,
+               text_threshold: float = 0.25) -> list[dict[str, Any]]:
+        import numpy as np
+        labels = self._parse_labels(prompt)
+        if not labels:
             raise ValueError("A non-empty furniture detection prompt is required.")
-        if self._detector is None:
-            self._load_dino()
-
+        if not 0 <= box_threshold <= 1 or not 0 <= text_threshold <= 1:
+            raise ValueError("Detection thresholds must be between 0 and 1.")
         try:
-            if self._dino_backend == "transformers":
-                import torch
-
-                with Image.open(image_path) as source:
-                    image = source.convert("RGB")
-                query = prompt.strip().lower()
-                if not query.endswith("."):
-                    query += "."
-                inputs = self._detector_processor(
-                    images=image, text=query, return_tensors="pt"
-                ).to(self._device())
-                with torch.inference_mode():
-                    outputs = self._detector(**inputs)
-                post_process = self._detector_processor.post_process_grounded_object_detection
-                # Transformers versions use either "threshold" or the older
-                # "box_threshold" parameter name for Grounding DINO.
-                post_parameters = inspect.signature(post_process).parameters
-                threshold_parameter = (
-                    "threshold" if "threshold" in post_parameters else "box_threshold"
-                )
-                results = post_process(
-                    outputs,
-                    inputs.input_ids,
-                    **{threshold_parameter: box_threshold},
-                    text_threshold=text_threshold,
-                    target_sizes=[image.size[::-1]],
-                )[0]
-
-                boxes = results.get("boxes", [])
-                scores = results.get("scores", [])
-                labels = results.get("text_labels")
-                if labels is None:
-                    labels = results.get("labels", [])
-
-                width, height = image.size
-                candidates: list[dict[str, Any]] = []
-                for index, (box, score, label) in enumerate(zip(boxes, scores, labels)):
-                    values = box.detach().cpu().tolist() if hasattr(box, "detach") else list(box)
-                    x1 = max(0.0, min(float(width), float(values[0])))
-                    y1 = max(0.0, min(float(height), float(values[1])))
-                    x2 = max(0.0, min(float(width), float(values[2])))
-                    y2 = max(0.0, min(float(height), float(values[3])))
-                    if x2 <= x1 or y2 <= y1:
-                        continue
-                    confidence = float(score.detach().cpu().item() if hasattr(score, "detach") else score)
-                    candidates.append({
-                        "candidateId": f"dino-{index}",
-                        "label": str(label),
-                        "confidence": confidence,
-                        "box": {
-                            "x1": round(x1, 2), "y1": round(y1, 2),
-                            "x2": round(x2, 2), "y2": round(y2, 2),
-                        },
-                        "imageWidth": width,
-                        "imageHeight": height,
-                        "model": self._dino_description,
-                    })
-                return self._rank_candidates(candidates)
-
-            assert self._detector_predict is not None and self._load_image is not None
-            image_source, image = self._load_image(str(image_path))
-            boxes, logits, phrases = self._detector_predict(
-                model=self._detector,
-                image=image,
-                caption=prompt.strip().lower(),
-                box_threshold=box_threshold,
-                text_threshold=text_threshold,
-                device=self._device(),
-            )
             with Image.open(image_path) as source:
-                width, height = source.size
-            candidates = []
-            for index, (box, logit, phrase) in enumerate(zip(boxes, logits, phrases)):
-                cx, cy, bw, bh = [float(part) for part in box.tolist()]
-                x1 = max(0, min(width, (cx - bw / 2) * width))
-                y1 = max(0, min(height, (cy - bh / 2) * height))
-                x2 = max(0, min(width, (cx + bw / 2) * width))
-                y2 = max(0, min(height, (cy + bh / 2) * height))
-                if x2 <= x1 or y2 <= y1:
+                image = source.convert("RGB")
+            width, height = image.size
+            score_maps = self._patch_scores(image, labels)
+            candidates: list[dict[str, Any]] = []
+            for label_index, label in enumerate(labels):
+                scores = score_maps[label_index]
+                peak = float(scores.max())
+                if peak < text_threshold:
                     continue
-                candidates.append({
-                    "candidateId": f"dino-{index}",
-                    "label": str(phrase),
-                    "confidence": float(logit.item() if hasattr(logit, "item") else logit),
-                    "box": {
-                        "x1": round(x1, 2), "y1": round(y1, 2),
-                        "x2": round(x2, 2), "y2": round(y2, 2),
-                    },
-                    "imageWidth": width,
-                    "imageHeight": height,
-                    "model": self._dino_description,
-                })
+                components = self._components(scores >= max(text_threshold, peak * 0.60))
+                grid_h, grid_w = scores.shape
+                for component_index, component in enumerate(components):
+                    if not component or len(component) > grid_w * grid_h * 0.95:
+                        continue
+                    confidence = float(np.mean([scores[y, x] for y, x in component]))
+                    if confidence < box_threshold:
+                        continue
+                    box = self._component_box(component, grid_w, grid_h, width, height)
+                    candidates.append({
+                        "candidateId": f"dinov3-{label_index}-{component_index}",
+                        "label": label, "confidence": confidence, "box": box,
+                        "imageWidth": width, "imageHeight": height, "model": self._description,
+                    })
             return self._rank_candidates(candidates)
         except VisionNotReady:
             raise
         except Exception as exc:
             raise VisionNotReady(
-                f"Grounding DINO inference failed: {type(exc).__name__}: {exc}"
+                f"DINOv3 furniture detection failed: {type(exc).__name__}: {exc}"
             ) from exc
 
-    def segment(self, image_path: str | Path, box: list[float]) -> dict[str, Any]:
+    def segment(self, image_path: str | Path, box: list[float],
+                text_prompt: str = "furniture") -> dict[str, Any]:
+        import numpy as np
         if len(box) != 4:
             raise ValueError("A segmentation box must contain [x1, y1, x2, y2].")
         with Image.open(image_path) as source:
             image = source.convert("RGB")
-            width, height = image.size
+        width, height = image.size
         x1, y1, x2, y2 = (float(value) for value in box)
         if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
             raise ValueError("Segmentation box must be inside the source image.")
-        if self._sam_model is None and self._sam_predictor is None:
-            self._load_sam()
-
-        try:
-            if self._sam_backend == "transformers":
-                import torch
-
-                inputs = self._sam_processor(
-                    images=image,
-                    input_boxes=[[[x1, y1, x2, y2]]],
-                    return_tensors="pt",
-                )
-                original_sizes = inputs["original_sizes"]
-                if hasattr(original_sizes, "detach"):
-                    original_sizes = original_sizes.detach().cpu()
-                inputs = inputs.to(self._device())
-                with torch.inference_mode():
-                    outputs = self._sam_model(**inputs)
-
-                masks = self._sam_processor.post_process_masks(
-                    outputs.pred_masks.detach().cpu(), original_sizes
-                )[0]
-                quality_scores = outputs.iou_scores.detach().cpu().reshape(-1)
-                best_index = int(torch.argmax(quality_scores).item())
-
-                # For a single box, Transformers returns one object and several
-                # candidate masks. Accommodate both the documented 4D result
-                # and wrappers that retain a singleton outer dimension.
-                while masks.ndim > 4 and masks.shape[0] == 1:
-                    masks = masks[0]
-                if masks.ndim == 4:
-                    candidate_mask = masks[0, best_index]
-                elif masks.ndim == 3:
-                    candidate_mask = masks[best_index]
-                elif masks.ndim == 2:
-                    candidate_mask = masks
-                else:
-                    raise VisionNotReady(
-                        f"SAM2 returned an unexpected mask tensor shape: {tuple(masks.shape)}"
-                    )
-
-                mask_array = (candidate_mask > 0).to(torch.uint8).numpy() * 255
-                from io import BytesIO
-
-                output = BytesIO()
-                Image.fromarray(mask_array, mode="L").save(output, format="PNG")
-                binary_area = float((mask_array > 0).mean())
-                return {
-                    "maskBytes": output.getvalue(),
-                    "width": width,
-                    "height": height,
-                    "confidence": float(quality_scores[best_index].item()),
-                    "areaRatio": binary_area,
-                    "model": self._sam_description,
-                }
-
-            import numpy as np
-
-            self._sam_predictor.set_image(np.asarray(image))
-            masks, scores, _ = self._sam_predictor.predict(
-                box=np.asarray([x1, y1, x2, y2], dtype=np.float32),
-                multimask_output=True,
+        labels = self._parse_labels(text_prompt) or ["furniture"]
+        scores = self._patch_scores(image, [labels[0]])[0]
+        grid_h, grid_w = scores.shape
+        peak = float(scores.max())
+        if peak <= 0:
+            raise VisionNotReady("DINOv3/dino.txt did not produce a usable text-alignment map.")
+        threshold = max(float(os.getenv("DINOV3_MASK_THRESHOLD", "0.25")), peak * 0.60)
+        components = self._components(scores >= threshold)
+        selected_box = {"x1": x1, "y1": y1, "x2": x2, "y2": y2}
+        ranked = [
+            (self._box_iou(self._component_box(c, grid_w, grid_h, width, height), selected_box), c)
+            for c in components
+        ]
+        if not ranked or max(ranked, key=lambda item: item[0])[0] <= 0:
+            raise VisionNotReady(
+                "DINOv3/dino.txt could not recover a mask for the selected object. "
+                "Choose another candidate or refine the object label."
             )
-            if masks is None or len(masks) == 0:
-                raise VisionNotReady("SAM2 did not return a mask for the selected object.")
-            best_index = int(np.argmax(scores))
-            mask = np.asarray(masks[best_index], dtype=bool)
-            if mask.shape != (height, width):
-                raise VisionNotReady("SAM2 returned a mask whose dimensions do not match the source image.")
-            from io import BytesIO
-
-            output = BytesIO()
-            Image.fromarray((mask.astype(np.uint8) * 255), mode="L").save(output, format="PNG")
-            return {
-                "maskBytes": output.getvalue(),
-                "width": width,
-                "height": height,
-                "confidence": float(scores[best_index]),
-                "areaRatio": float(mask.mean()),
-                "model": self._sam_description,
-            }
-        except VisionNotReady:
-            raise
-        except Exception as exc:
-            raise VisionNotReady(f"SAM2 segmentation failed: {type(exc).__name__}: {exc}") from exc
+        _, component = max(ranked, key=lambda item: item[0])
+        mask_grid = np.zeros((grid_h, grid_w), dtype=np.uint8)
+        for y, x in component:
+            mask_grid[y, x] = 255
+        mask = Image.fromarray(mask_grid, mode="L").resize((width, height), Image.Resampling.BILINEAR)
+        mask = mask.point(lambda value: 255 if value >= 127 else 0, mode="L")
+        binary = np.asarray(mask, dtype=np.uint8)
+        area_ratio = float((binary > 0).mean())
+        if area_ratio <= 0.0001 or area_ratio >= 0.99:
+            raise VisionNotReady("DINOv3/dino.txt produced an implausibly empty or full-image mask.")
+        confidence = float(np.mean([scores[y, x] for y, x in component]))
+        output = BytesIO()
+        mask.save(output, format="PNG")
+        return {
+            "maskBytes": output.getvalue(), "width": width, "height": height,
+            "confidence": confidence, "areaRatio": area_ratio, "model": self._description,
+        }

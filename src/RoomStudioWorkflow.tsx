@@ -373,6 +373,7 @@ export default function RoomStudioWorkflow({
         body: JSON.stringify({
           roomId,
           objectId: detection.objectId || detection.candidateId,
+          label: detection.label,
           box: [detection.box.x1, detection.box.y1, detection.box.x2, detection.box.y2],
         }),
       });
@@ -621,7 +622,7 @@ export default function RoomStudioWorkflow({
 
     <div className="wf-step">
       <div className="wf-step-title"><ScanSearch size={14}/> 2. Detect and segment furniture</div>
-      <p>Uses configured Grounding DINO and SAM2 assets. Detect multiple furniture types together or narrow the scan to the selected 3D-planner item. Check candidates and masks before replacing anything.</p>
+      <p>Uses Meta DINOv3 ViT-L/16 with dino.txt for open-vocabulary furniture proposals and masks. Review candidates and refine the proposed mask before replacing anything.</p>
       <label>Detection scope
         <select value={detectionScope} onChange={(event) => {
           setDetectionScope(event.target.value as "all" | "selected");
