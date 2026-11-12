@@ -133,7 +133,7 @@ def _persist_detection_candidates(
             "bbox": {key: float(box[key]) for key in ("x1", "y1", "x2", "y2")},
             "coordinate_space": "pixels",
             "attributes": attributes,
-            "pipeline_version": "vision-dino-sam2-v1",
+            "pipeline_version": "vision-dinov3-dinotxt-v1",
         }
         if best_match is not None:
             obj = store.update_room_object(best_match["id"], room_id, **values)
@@ -237,6 +237,7 @@ class VisionSegmentRequest(BaseModel):
     roomId: str = Field(min_length=1, max_length=64)
     box: list[float] = Field(min_length=4, max_length=4)
     objectId: str | None = Field(default=None, max_length=64)
+    label: str | None = Field(default=None, max_length=120)
 
 
 class DesignVersionCreateRequest(BaseModel):
@@ -452,7 +453,8 @@ def segment_room_furniture(request: VisionSegmentRequest) -> dict[str, Any]:
     store.update_job(job["id"], state="running")
     try:
         image_path = store.get_asset_path(request.roomId, source_asset_id)
-        result = _vision.segment(image_path, box)
+        segmentation_label = room_object.get("label") if room_object else request.label
+        result = _vision.segment(image_path, box, segmentation_label or "furniture")
         from io import BytesIO
         from PIL import Image, UnidentifiedImageError
 
@@ -463,17 +465,17 @@ def segment_room_furniture(request: VisionSegmentRequest) -> dict[str, Any]:
                 source_size = source_image.size
                 source_rgba = source_image.convert("RGBA")
             if mask.size != source_size or tuple(source_size) != (int(result["width"]), int(result["height"])):
-                raise ValueError("SAM2 mask dimensions must match the stored source image.")
+                raise ValueError("DINOv3 mask dimensions must match the stored source image.")
             binary_mask = mask.point(lambda value: 255 if value >= 128 else 0, mode="L")
             foreground = sum(binary_mask.histogram()[1:])
             total_pixels = source_size[0] * source_size[1]
             area_ratio = foreground / total_pixels if total_pixels else 0.0
             if area_ratio <= 0.0001 or area_ratio >= 0.99:
-                raise ValueError("SAM2 returned an implausibly empty or full-image mask; choose another candidate.")
+                raise ValueError("DINOv3 returned an implausibly empty or full-image mask; choose another candidate.")
             mask_output = BytesIO()
             binary_mask.save(mask_output, format="PNG")
         except (UnidentifiedImageError, OSError, KeyError) as exc:
-            raise ValueError("SAM2 returned an invalid PNG mask.") from exc
+            raise ValueError("DINOv3 returned an invalid PNG mask.") from exc
 
         asset = store.save_asset(
             request.roomId, mask_output.getvalue(), "segmentation-mask", "image/png",
