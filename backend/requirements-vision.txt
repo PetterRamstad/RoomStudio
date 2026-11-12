@@ -1,6 +1,6 @@
-# Optional Grounding DINO + SAM2 Transformers adapter.
-# Install a compatible torch/torchvision build separately from the official PyTorch selector:
-# https://pytorch.org/get-started/locally/
-transformers
-accelerate
-safetensors
+# Optional local vision runtime for Meta DINOv3 + dino.txt.
+# Install a CUDA-enabled PyTorch build separately using the official PyTorch
+# selector for the machine's CUDA/driver combination before installing this file.
+numpy>=1.26,<3
+ftfy>=6.1
+regex>=2024.0

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in Grounding DINO + SAM2 smoke test against a running RoomStudio API.
+"""Opt-in Meta DINOv3 + dino.txt smoke test against a running RoomStudio API.
 
 The script creates a local room record, detects the requested object, segments
 the highest-confidence candidate, and saves the returned mask for human review.
@@ -30,7 +30,7 @@ def data_url(path: Path) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path, help="Room photo to test")
-    parser.add_argument("--prompt", default="sofa .", help="Grounding DINO text prompt, e.g. 'sofa .'")
+    parser.add_argument("--prompt", default="sofa .", help="DINOv3/dino.txt text prompt, e.g. 'sofa .'")
     parser.add_argument("--room-type", default="Living room")
     parser.add_argument("--api-base", default="http://127.0.0.1:8000")
     parser.add_argument("--output-dir", type=Path, default=Path("outputs/vision-smoke-test"))

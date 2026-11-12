@@ -69,7 +69,7 @@ def test_segmentation_endpoint_persists_mask_and_transparent_cutout(monkeypatch,
         "height": 18,
         "confidence": 0.88,
         "areaRatio": 0.4167,
-        "model": "test-sam2",
+        "model": "test-dinov3",
     })
 
     result = roomstudio.segment_room_furniture(
