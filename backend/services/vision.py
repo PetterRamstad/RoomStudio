@@ -59,12 +59,12 @@ class VisionService:
                                   and os.access(paths["bpeVocabulary"], os.R_OK)),
         }
         packages = {
-            "torch": importlib.util.find_spec("torch") is not None,
-            "numpy": importlib.util.find_spec("numpy") is not None,
+            package: importlib.util.find_spec(package) is not None
+            for package in ("torch", "numpy", "ftfy", "regex")
         }
         ready = all(readable.values()) and all(packages.values())
         versions: dict[str, str | None] = {}
-        for package in ("torch", "numpy"):
+        for package in ("torch", "numpy", "ftfy", "regex"):
             try:
                 versions[package] = importlib.metadata.version(package)
             except importlib.metadata.PackageNotFoundError:
