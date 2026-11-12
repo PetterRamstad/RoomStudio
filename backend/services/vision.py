@@ -22,7 +22,7 @@ class VisionService:
     """Lazy Meta DINOv3 + dino.txt open-vocabulary patch segmentation."""
 
     MODEL_NAME = "dinov3_vitl16_dinotxt_tet1280d20h24l"
-    INPUT_LONG_SIDE = 518
+    INPUT_SHORT_SIDE = 512
     PATCH_SIZE = 16
 
     def __init__(self) -> None:
@@ -151,7 +151,7 @@ class VisionService:
         import numpy as np
         import torch
         width, height = image.size
-        scale = self.INPUT_LONG_SIDE / max(width, height)
+        scale = self.INPUT_SHORT_SIDE / min(width, height)
         rw = max(self.PATCH_SIZE, round(width * scale / self.PATCH_SIZE) * self.PATCH_SIZE)
         rh = max(self.PATCH_SIZE, round(height * scale / self.PATCH_SIZE) * self.PATCH_SIZE)
         resized = image.resize((rw, rh), Image.Resampling.BICUBIC)
@@ -179,8 +179,7 @@ class VisionService:
                     text_features = self._model.encode_text(tokens, normalize=True)
                 patch_tokens = torch.nn.functional.normalize(patch_tokens.float(), dim=-1)
                 text_features = torch.nn.functional.normalize(text_features.float(), dim=-1)
-                scale = self._model.logit_scale.detach().float().exp()
-                scores = torch.sigmoid(scale * torch.matmul(patch_tokens[0], text_features.T))
+                scores = torch.matmul(patch_tokens[0], text_features.T)
                 scores = scores.transpose(0, 1).reshape(len(labels), grid_h, grid_w)
                 return scores.detach().cpu().numpy().astype(np.float32)
         except Exception as exc:
@@ -268,12 +267,14 @@ class VisionService:
             width, height = image.size
             score_maps = self._patch_scores(image, labels)
             candidates: list[dict[str, Any]] = []
+            winning_labels = np.argmax(score_maps, axis=0)
             for label_index, label in enumerate(labels):
                 scores = score_maps[label_index]
                 peak = float(scores.max())
                 if peak < text_threshold:
                     continue
-                components = self._components(scores >= max(text_threshold, peak * 0.60))
+                label_region = (winning_labels == label_index) & (scores >= max(text_threshold, peak * 0.60))
+                components = self._components(label_region)
                 grid_h, grid_w = scores.shape
                 for component_index, component in enumerate(components):
                     if not component or len(component) > grid_w * grid_h * 0.95:
