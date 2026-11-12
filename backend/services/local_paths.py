@@ -10,6 +10,11 @@ from pathlib import Path
 _WSL_MOUNT = re.compile(r"^/mnt/([a-zA-Z])(?:/(.*))?$")
 
 
+def _is_windows_host() -> bool:
+    """Isolate host detection so tests do not mutate pathlib's global os.name."""
+    return os.name == "nt"
+
+
 def resolve_local_path(raw: str | os.PathLike[str] | None) -> Path | None:
     """Resolve Windows paths and WSL /mnt/<drive> paths for the current host."""
     if raw is None:
@@ -18,7 +23,7 @@ def resolve_local_path(raw: str | os.PathLike[str] | None) -> Path | None:
     if not value:
         return None
     match = _WSL_MOUNT.match(value.replace("\\", "/"))
-    if match and os.name == "nt":
+    if match and _is_windows_host():
         drive, remainder = match.groups()
         windows_remainder = (remainder or "").replace("/", "\\")
         return Path(f"{drive.upper()}:\\{windows_remainder}")
@@ -27,7 +32,7 @@ def resolve_local_path(raw: str | os.PathLike[str] | None) -> Path | None:
 
 def is_wsl_path(raw: str | os.PathLike[str] | None) -> bool:
     value = os.fspath(raw).strip() if raw is not None else ""
-    return os.name == "nt" and value.startswith("/")
+    return _is_windows_host() and value.startswith("/")
 
 
 def interpreter_available(raw: str | os.PathLike[str] | None) -> bool:
@@ -53,7 +58,7 @@ def interpreter_available(raw: str | os.PathLike[str] | None) -> bool:
 
 def to_wsl_path(path: str | os.PathLike[str]) -> str:
     value = os.fspath(path).replace("\\", "/")
-    if os.name == "nt":
+    if _is_windows_host():
         drive_match = re.match(r"^([a-zA-Z]):/(.*)$", value)
         if drive_match:
             return f"/mnt/{drive_match.group(1).lower()}/{drive_match.group(2)}"
