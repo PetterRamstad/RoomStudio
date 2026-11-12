@@ -21,11 +21,23 @@ type Product = {
 
 type Detection = {
   candidateId: string;
+  objectId?: string;
   label: string;
   confidence: number;
   box: { x1: number; y1: number; x2: number; y2: number };
   imageWidth: number;
   imageHeight: number;
+};
+
+type RoomObject = {
+  id: string;
+  label: string;
+  category: string;
+  confidence: number | null;
+  bbox: { x1: number; y1: number; x2: number; y2: number };
+  maskAssetId: string | null;
+  cutoutAssetId: string | null;
+  attributes: Record<string, unknown>;
 };
 
 type DesignVersion = {
@@ -110,6 +122,7 @@ export default function RoomStudioWorkflow({
   const [newDepthMm, setNewDepthMm] = useState("");
   const [newDimensionsVerified, setNewDimensionsVerified] = useState(false);
   const [detections, setDetections] = useState<Detection[]>([]);
+  const [roomObjects, setRoomObjects] = useState<RoomObject[]>([]);
   const [detectionScope, setDetectionScope] = useState<"all" | "selected">("all");
   const [selectedDetection, setSelectedDetection] = useState<Detection | null>(null);
   const [maskAssetId, setMaskAssetId] = useState("");
@@ -154,6 +167,21 @@ export default function RoomStudioWorkflow({
     }
   }, [api, apiBase, roomId]);
 
+  const loadRoomObjects = useCallback(async () => {
+    if (!apiBase || !roomId) {
+      setRoomObjects([]);
+      return;
+    }
+    try {
+      const result = await requestJson<{ objects: RoomObject[] }>(
+        api("/api/rooms/" + roomId + "/objects?limit=500")
+      );
+      setRoomObjects(result.objects);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not load saved room objects.");
+    }
+  }, [api, apiBase, roomId, requestJson]);
+
   const refreshDependencies = useCallback(async () => {
     if (!apiBase) return;
     setCheckingDependencies(true);
@@ -195,6 +223,7 @@ export default function RoomStudioWorkflow({
   useEffect(() => { void loadCatalog(); }, [loadCatalog]);
   useEffect(() => { void refreshDependencies(); }, [refreshDependencies]);
   useEffect(() => { void loadDesignVersions(); }, [loadDesignVersions]);
+  useEffect(() => { void loadRoomObjects(); }, [loadRoomObjects]);
   useEffect(() => () => {
     if (maskUrl?.startsWith("blob:")) URL.revokeObjectURL(maskUrl);
   }, [maskUrl]);
@@ -206,6 +235,7 @@ export default function RoomStudioWorkflow({
     setMaskUrl("");
     setSelectedDetection(null);
     setDetections([]);
+    setRoomObjects([]);
     setWorkflow(null);
   }, [roomId, sourceImage]);
 
@@ -308,12 +338,13 @@ export default function RoomStudioWorkflow({
     setMaskAssetId("");
     setMaskUrl("");
     try {
-      const result = await requestJson<{ candidates: Detection[]; message: string }>(api("/api/vision/detect"), {
+      const result = await requestJson<{ candidates: Detection[]; objects: RoomObject[]; message: string }>(api("/api/vision/detect"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ roomId, prompt: detectionScope === "all" ? "sofa . armchair . chair . dining chair . coffee table . side table . dining table . desk . bed . nightstand . dresser . wardrobe . cabinet . bookshelf . shelf . tv stand . ottoman . bench . floor lamp . table lamp . rug . plant ." : selectedFurniture.toLowerCase() + " ." }),
       });
       setDetections(result.candidates);
+      setRoomObjects(result.objects || []);
       setMessage(result.candidates.length
         ? result.message
         : "No furniture matched this prompt. Refine the prompt or use the manual mask editor.");
@@ -335,11 +366,13 @@ export default function RoomStudioWorkflow({
         maskUrl: string;
         confidence: number;
         areaRatio: number;
+        object: RoomObject | null;
       }>(api("/api/vision/segment"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           roomId,
+          objectId: detection.objectId || detection.candidateId,
           box: [detection.box.x1, detection.box.y1, detection.box.x2, detection.box.y2],
         }),
       });
@@ -347,7 +380,13 @@ export default function RoomStudioWorkflow({
       setSelectedDetection(detection);
       setMaskAssetId(result.maskAsset.id);
       setMaskUrl(previewUrl);
-      setMessage("Segmentation created (confidence " + result.confidence.toFixed(2) +
+      if (result.object) {
+        setRoomObjects((current) => [
+          ...current.filter((item) => item.id !== result.object?.id),
+          result.object as RoomObject,
+        ]);
+      }
+      setMessage("Segmentation created and saved to the room object (confidence " + result.confidence.toFixed(2) +
         "). Check the mask preview. It is not used until you click a replacement action.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Segmentation failed.");
@@ -638,6 +677,17 @@ export default function RoomStudioWorkflow({
         <Check size={14}/>Save current manual mask for replacement
       </button>}
       {maskAssetId && <small>Selected mask asset: {maskAssetId}</small>}
+      {roomObjects.length > 0 && <div className="wf-saved-objects">
+        <strong>{roomObjects.length} persisted room object{roomObjects.length === 1 ? "" : "s"}</strong>
+        {roomObjects.map((item) => {
+          const segmentation = item.attributes?.segmentation as { status?: string; confidence?: number } | undefined;
+          return <div className="wf-detection" key={item.id}>
+            <span>{item.label} · {item.confidence == null ? "confidence unavailable" : (item.confidence * 100).toFixed(0) + "%"}
+              <small> · {item.maskAssetId ? "mask saved" : "awaiting segmentation"}{item.cutoutAssetId ? " · cutout saved" : ""}{segmentation?.status ? " · " + segmentation.status : ""}</small>
+            </span>
+          </div>;
+        })}
+      </div>}
     </div>
 
     <div className="wf-step">

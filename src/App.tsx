@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box, Camera, Check, ChevronDown, Download, ImagePlus, Layers3, LayoutGrid, Move3D, Plus, RefreshCw, Ruler, Sparkles, Upload, WandSparkles, X } from "lucide-react";
-import ThreeRoom, { Item } from "./ThreeRoom";
+import type { Item } from "./ThreeRoom";
+const ThreeRoom = lazy(() => import("./ThreeRoom"));
 import ImageMaskEditor from "./ImageMaskEditor";
 import RoomStudioWorkflow from "./RoomStudioWorkflow";
 import GlbExperimentPanel from "./components/glb-experiment/GlbExperimentPanel";
@@ -355,7 +356,7 @@ export default function App() {
       <section className="main-panel">
         <div className="canvas-header"><div><div className="eyebrow">DESIGN WORKSPACE / LIVING ROOM</div><h1>Make space for better ideas.</h1><p>Shape your layout, explore it in 3D, then connect your local AI pipeline.</p></div><div className="view-switch"><button className={tab==="3d"?"active":""} onClick={()=>setTab("3d")}><Move3D size={15}/> 3D view</button><button className={tab==="plan"?"active":""} onClick={()=>setTab("plan")}><LayoutGrid size={15}/> Floor plan</button></div></div>
         <div className="canvas-card">
-          {tab==="3d"?<ThreeRoom items={validItems} width={roomWidth} depth={roomDepth}/>:<FloorPlan items={validItems} width={roomWidth} depth={roomDepth} selected={selected} onSelect={setSelected} onMove={updateItem}/>}
+          {tab==="3d"?<Suspense fallback={<div>Loading 3D room...</div>}><ThreeRoom items={validItems} width={roomWidth} depth={roomDepth}/></Suspense>:<FloorPlan items={validItems} width={roomWidth} depth={roomDepth} selected={selected} onSelect={setSelected} onMove={updateItem}/>}
           <div className="canvas-badge"><span className="live-dot"/>{tab==="3d"?"INTERACTIVE 3D SCENE":"EDITABLE FLOOR PLAN"}</div>
           <div className="canvas-toolbar"><button type="button" onClick={()=>{setRoomWidth(5);setRoomDepth(4)}} aria-label="Reset room dimensions" title="Reset room dimensions"><RefreshCw size={15}/></button><span className="toolbar-divider"/><button type="button" onClick={downloadPlan} aria-label="Export room layout" title="Export layout"><Download size={15}/></button></div>
         </div>
