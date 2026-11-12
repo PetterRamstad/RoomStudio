@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import importlib.util
 import inspect
+import importlib.metadata
 import os
 from pathlib import Path
 from typing import Any
 
 from PIL import Image
+
+from backend.services.local_paths import resolve_local_path
 
 
 class VisionNotReady(RuntimeError):
@@ -64,13 +67,17 @@ class VisionService:
         for name in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE"):
             raw = os.getenv(name, "").strip()
             if raw:
-                roots.append(Path(raw).expanduser())
+                path = resolve_local_path(raw)
+                if path is not None:
+                    roots.append(path)
 
         # HF_HOME points to the Hugging Face home directory, usually one level
         # above "hub". Accommodate installations that point it directly at hub.
         raw_hf_home = os.getenv("HF_HOME", "").strip()
         if raw_hf_home:
-            home_path = Path(raw_hf_home).expanduser()
+            home_path = resolve_local_path(raw_hf_home)
+            if home_path is None:
+                home_path = Path(raw_hf_home).expanduser()
             roots.append(home_path if home_path.name.lower() == "hub" else home_path / "hub")
             roots.append(home_path)
 
@@ -97,7 +104,7 @@ class VisionService:
         """
         configured = os.getenv(env_name, "").strip()
         if configured:
-            path = Path(configured).expanduser()
+            path = resolve_local_path(configured)
             return path if cls._is_transformers_snapshot(path) else None
 
         for root in cls._cache_roots():
@@ -186,6 +193,15 @@ class VisionService:
             },
             "packagesAvailable": packages,
             "device": os.getenv("ROOMSTUDIO_VISION_DEVICE", "auto"),
+            "resolvedModelPaths": {
+                "groundingDino": str(dino_hf) if dino_hf else None,
+                "sam2": str(sam_hf) if sam_hf else None,
+            },
+            "modelFilesReadable": {
+                "groundingDino": cls._snapshot_readable(dino_hf),
+                "sam2": cls._snapshot_readable(sam_hf),
+            },
+            "versions": cls._package_versions(),
             "state": "ready_for_smoke_test" if dino_ready and sam_ready else "needs_configuration",
             "message": (
                 "Local model files and loader packages were found. This is a readiness check only; run inference and review the masks."
@@ -196,6 +212,34 @@ class VisionService:
                 )
             ),
         }
+
+    @staticmethod
+    def _snapshot_readable(path: Path | None) -> bool:
+        if path is None:
+            return False
+        required = [path / "config.json"]
+        weights = [path / name for name in ("model.safetensors", "pytorch_model.bin", "model.safetensors.index.json")]
+        try:
+            return all(item.is_file() and os.access(item, os.R_OK) for item in required + [next(item for item in weights if item.is_file())])
+        except (OSError, StopIteration):
+            return False
+
+    @staticmethod
+    def _package_versions() -> dict[str, str | None]:
+        versions: dict[str, str | None] = {}
+        for package in ("torch", "transformers", "huggingface_hub"):
+            try:
+                versions[package] = importlib.metadata.version(package)
+            except importlib.metadata.PackageNotFoundError:
+                versions[package] = None
+        try:
+            import torch
+            versions["cuda"] = torch.version.cuda
+            versions["gpu"] = torch.cuda.get_device_name(0) if torch.cuda.is_available() else None
+            versions["cudaAvailable"] = str(bool(torch.cuda.is_available())).lower()
+        except (ImportError, RuntimeError):
+            versions.update({"cuda": None, "gpu": None, "cudaAvailable": "false"})
+        return versions
 
     @staticmethod
     def _device() -> str:
@@ -235,15 +279,17 @@ class VisionService:
                 ) from exc
 
         config, checkpoint = self._legacy_dino_paths()
-        if config and checkpoint and Path(config).is_file() and Path(checkpoint).is_file():
+        config_path = resolve_local_path(config)
+        checkpoint_path = resolve_local_path(checkpoint)
+        if config_path and checkpoint_path and config_path.is_file() and checkpoint_path.is_file():
             try:
                 from groundingdino.util.inference import load_image, load_model, predict
 
-                self._detector = load_model(config, checkpoint, device=self._device())
+                self._detector = load_model(str(config_path), str(checkpoint_path), device=self._device())
                 self._detector_predict = predict
                 self._load_image = load_image
                 self._dino_backend = "native"
-                self._dino_description = Path(checkpoint).name
+                self._dino_description = checkpoint_path.name
                 return
             except Exception as exc:
                 raise VisionNotReady(
@@ -283,15 +329,17 @@ class VisionService:
                 ) from exc
 
         config, checkpoint = self._legacy_sam_paths()
-        if config and checkpoint and Path(config).is_file() and Path(checkpoint).is_file():
+        config_path = resolve_local_path(config)
+        checkpoint_path = resolve_local_path(checkpoint)
+        if config_path and checkpoint_path and config_path.is_file() and checkpoint_path.is_file():
             try:
                 from sam2.build_sam import build_sam2
                 from sam2.sam2_image_predictor import SAM2ImagePredictor
 
-                model = build_sam2(config, checkpoint, device=self._device())
+                model = build_sam2(str(config_path), str(checkpoint_path), device=self._device())
                 self._sam_predictor = SAM2ImagePredictor(model)
                 self._sam_backend = "native"
-                self._sam_description = Path(checkpoint).name
+                self._sam_description = checkpoint_path.name
                 return
             except Exception as exc:
                 raise VisionNotReady(

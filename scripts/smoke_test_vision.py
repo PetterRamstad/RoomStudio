@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 import httpx
+from PIL import Image, ImageDraw
 
 
 def data_url(path: Path) -> str:
@@ -33,6 +34,8 @@ def main() -> int:
     parser.add_argument("--room-type", default="Living room")
     parser.add_argument("--api-base", default="http://127.0.0.1:8000")
     parser.add_argument("--output-dir", type=Path, default=Path("outputs/vision-smoke-test"))
+    parser.add_argument("--box-threshold", type=float, default=0.30)
+    parser.add_argument("--text-threshold", type=float, default=0.25)
     args = parser.parse_args()
 
     if not args.image.is_file():
@@ -58,7 +61,7 @@ def main() -> int:
 
             detect_response = client.post(base + "/api/vision/detect", json={
                 "roomId": room["id"], "prompt": args.prompt,
-                "boxThreshold": 0.30, "textThreshold": 0.25,
+                "boxThreshold": args.box_threshold, "textThreshold": args.text_threshold,
             })
             detect_response.raise_for_status()
             candidates = detect_response.json().get("candidates", [])
@@ -76,6 +79,7 @@ def main() -> int:
             best = max(candidates, key=lambda item: float(item.get("confidence", 0)))
             segment_response = client.post(base + "/api/vision/segment", json={
                 "roomId": room["id"],
+                "objectId": best.get("objectId") or best.get("candidateId"),
                 "box": [best["box"][key] for key in ("x1", "y1", "x2", "y2")],
             })
             segment_response.raise_for_status()
@@ -84,6 +88,36 @@ def main() -> int:
             mask_response.raise_for_status()
             mask_path = args.output_dir / f"mask-{segmentation['maskAsset']['id']}.png"
             mask_path.write_bytes(mask_response.content)
+
+            cutout_asset = segmentation.get("cutoutAsset")
+            cutout_path = None
+            if cutout_asset and cutout_asset.get("id"):
+                cutout_response = client.get(
+                    base + f"/api/rooms/{room['id']}/assets/{cutout_asset['id']}"
+                )
+                cutout_response.raise_for_status()
+                cutout_path = args.output_dir / f"cutout-{cutout_asset['id']}.png"
+                cutout_path.write_bytes(cutout_response.content)
+
+            detection_path = args.output_dir / "detections.png"
+            overlay_path = args.output_dir / "segmentation-overlay.png"
+            with Image.open(args.image) as source:
+                detection_image = source.convert("RGB")
+                draw = ImageDraw.Draw(detection_image)
+                for item in candidates:
+                    box = item["box"]
+                    draw.rectangle(
+                        (box["x1"], box["y1"], box["x2"], box["y2"]),
+                        outline="red",
+                        width=max(2, detection_image.width // 400),
+                    )
+                detection_image.save(detection_path)
+                mask = Image.open(mask_path).convert("L")
+                overlay = Image.new("RGBA", detection_image.size, (255, 80, 0, 0))
+                overlay.putalpha(mask.point(lambda value: min(180, value)))
+                composite = detection_image.convert("RGBA")
+                composite.alpha_composite(overlay)
+                composite.convert("RGB").save(overlay_path)
 
             report = {
                 "result": "inference_completed_review_required",
@@ -98,13 +132,19 @@ def main() -> int:
                     "box": item["box"],
                 } for item in candidates],
                 "selectedCandidate": best["candidateId"],
+                "objectId": segmentation.get("object", {}).get("id") if segmentation.get("object") else best.get("objectId"),
                 "maskAssetId": segmentation["maskAsset"]["id"],
+                "cutoutAssetId": (segmentation.get("cutoutAsset") or {}).get("id"),
                 "maskConfidence": segmentation["confidence"],
                 "maskAreaRatio": segmentation["areaRatio"],
                 "maskFile": str(mask_path.resolve()),
-                "warning": "Inspect the saved mask visually before using it for inpainting.",
+                "cutoutFile": str(cutout_path.resolve()) if cutout_path else None,
+                "detectionVisualization": str(detection_path.resolve()),
+                "segmentationOverlay": str(overlay_path.resolve()),
+                "warning": "Inspect the saved mask and transparent cutout visually before using them for inpainting.",
             }
             print(json.dumps(report, indent=2))
+            (args.output_dir / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
             return 0
     except httpx.HTTPStatusError as exc:
         body = exc.response.text[:2000]

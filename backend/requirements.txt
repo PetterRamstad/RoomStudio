@@ -2,7 +2,9 @@ fastapi==0.115.8
 uvicorn[standard]==0.34.0
 python-dotenv==1.0.1
 httpx==0.28.1
-huggingface_hub==0.28.1
+anyio==4.14.2
+huggingface_hub>=1.31.0,<3.0
+transformers==5.19.0
 datasets==3.3.2
 Pillow==11.1.0
 pytest==8.3.4
