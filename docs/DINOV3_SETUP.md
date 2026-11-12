@@ -9,7 +9,8 @@ high-scoring patches into selectable furniture candidates, derives bounding
 boxes, and converts the selected region into a full-resolution proposal mask.
 Because the native patch grid is lower resolution than the room photograph,
 the existing manual mask editor remains important for correcting edges before
-replacement.
+replacement. Candidate match scores are derived from patch cosine similarity;
+they are not calibrated probabilities.
 
 ## 1. Accept Meta's terms and obtain the weights
 
@@ -18,7 +19,7 @@ replacement.
 2. Follow the official DINOv3 README's pretrained-model access process:
    https://github.com/facebookresearch/dinov3
 3. Obtain the ViT-L/16 backbone checkpoint, the dino.txt vision-head/text-encoder
-   checkpoint, and the BPE vocabulary.
+   checkpoint, and the BPE vocabulary. Review and comply with any separate vocabulary license terms as well.
 4. Do not commit model weights, vocabulary files, access links, or credentials to
    this repository. Store them outside Git.
 
