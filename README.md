@@ -103,7 +103,7 @@ ROOMSTUDIO_VISION_DEVICE=auto
 Main local endpoints:
 - `POST /api/rooms` and `GET /api/rooms`: ingest and list room projects.
 - `GET /api/rooms/{room_id}/assets/{asset_id}`: stream an asset only when it belongs to that room.
-- `GET /api/vision/status`: configuration and package readiness for Grounding DINO and SAM2.
+- `GET /api/vision/status`: configuration and package readiness for Meta DINOv3 ViT-L/16 and dino.txt.
 - `GET /api/dependencies/status`: reports SwarmUI HTTP reachability, vision package/checkpoint configuration, and InSpatio source/checkpoint path status. It does not run expensive inference and does not prove output quality.
 - `POST /api/vision/detect` then `POST /api/vision/segment`: propose furniture boxes and save reviewable masks.
 - `POST /api/rooms/{room_id}/masks`: save a user-painted black/white mask with source-dimension checks.
@@ -114,7 +114,7 @@ Main local endpoints:
 - `POST /api/agent/workflows`, `POST /api/agent/workflows/{run_id}/approve`, and `POST /api/agent/workflows/{run_id}/execute`: create, approve and explicitly execute a registered replacement workflow.
 - `POST /api/rooms/{room_id}/replace`: inpaint from a stored source image, reviewed mask asset and selected catalog product, then save the output as a new design version.
 
-DINO/SAM packages and checkpoints are optional. Readiness checks do not prove that a model can load or produce a useful mask. Configure matching checkpoints, restart the API, and run an actual local smoke test. The manual mask editor remains available when the vision models are not configured.
+Meta DINOv3/dino.txt is an optional local vision runtime. Accept Meta's DINOv3 license, obtain the ViT-L/16 backbone, dino.txt head and vocabulary, then follow [DINOv3 setup](docs/DINOV3_SETUP.md). Readiness checks do not prove that the weights load or produce useful masks. The manual mask editor remains available when DINOv3 is not configured.
 
 ### Preference recommender and bounded design agent
 
@@ -134,7 +134,7 @@ RoomStudio defaults to `ROOMSTUDIO_DEPLOYMENT_MODE=local`: API and asset routes 
 
 The backend calls SwarmUI's native `/API/GetNewSession` and `/API/GenerateText2Image` routes. It passes the source image as `initimage` and the user-painted white-on-black mask as `maskimage`, then fetches the generated image from the returned `View/...` path. No ComfyUI workflow export is required.
 
-**Limitations:** mask-based inpainting is not pixel-perfect. Grounding DINO/SAM2 proposals are optional, depend on local model availability, and must be reviewed before use. Manual painting remains available if detection or segmentation fails. The local dataset is inventoried, not used for training automatically.
+**Limitations:** mask-based inpainting is not pixel-perfect. DINOv3/dino.txt proposals are optional, depend on local model availability, and must be reviewed before use. Manual painting remains available if detection or segmentation fails. The local dataset is inventoried, not used for training automatically.
 
 
 ## Optional spatial-view exploration with InSpatio
@@ -192,7 +192,7 @@ $env:ROOMSTUDIO_API_TOKEN = "<same private token configured in backend .env.loca
 ```
 
 ```powershell
-# Grounding DINO detection, SAM2 segmentation, and a saved mask for human review
+# DINOv3/dino.txt furniture proposals, segmentation mask, and human review
 .\.venv\Scripts\python.exe scripts\smoke_test_vision.py D:\path\to\room.jpg --prompt "sofa ."
 
 # SwarmUI/SDXL inpainting from a source image and same-size white-edit/black-preserve mask
@@ -225,7 +225,7 @@ Set `INTERIOR_DATASET_ROOT` to the parent directory containing the room-category
 
 ## Model and dataset policy
 
-Run `python scripts/model_manager.py inventory` before downloading weights. A detected file is only a candidate until its config/checkpoint pairing passes a smoke test. Download models explicitly and follow their licenses. The local dataset is not copied or trained on automatically.
+Run `python scripts/model_manager.py inventory` to check the configured DINOv3 code and weight paths. Obtain weights explicitly and follow Meta's DINOv3 license and vocabulary terms. See [DINOv3 setup](docs/DINOV3_SETUP.md). The local dataset is not copied or trained on automatically.
 
 ## Vercel deployment
 

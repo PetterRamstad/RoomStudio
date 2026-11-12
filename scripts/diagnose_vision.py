@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Print non-secret local vision environment and model diagnostics."""
+"""Print non-secret local DINOv3 environment and model diagnostics."""
 
 from __future__ import annotations
 
 import importlib.metadata
-import os
 import sys
 from pathlib import Path
 
@@ -22,7 +21,7 @@ def main() -> int:
     status = VisionService.status()
     print(f"pythonExecutable={sys.executable}")
     print(f"pythonVersion={sys.version.split()[0]}")
-    for package in ("torch", "transformers", "huggingface_hub"):
+    for package in ("torch", "numpy", "ftfy", "regex"):
         try:
             print(f"{package}={importlib.metadata.version(package)}")
         except importlib.metadata.PackageNotFoundError:
