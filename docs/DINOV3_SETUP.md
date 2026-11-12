@@ -23,16 +23,16 @@ replacement.
    this repository. Store them outside Git.
 
 The official dino.txt hub entry is
-\`dinov3_vitl16_dinotxt_tet1280d20h24l\`. It uses a ViT-L/16 backbone.
+`dinov3_vitl16_dinotxt_tet1280d20h24l`. It uses a ViT-L/16 backbone.
 
 ## 2. Clone the official implementation
 
 Run in WSL from the RoomStudio repository root:
 
-\`\`\`bash
+```bash
 mkdir -p models
 git clone https://github.com/facebookresearch/dinov3.git models/dinov3
-\`\`\`
+```
 
 RoomStudio uses the official PyTorch Hub entry point and the optional runtime
 dependencies below. It does not need the full DINOv3 training environment.
@@ -42,9 +42,9 @@ dependencies below. It does not need the full DINOv3 training environment.
 First install a CUDA-enabled PyTorch build that matches the installed NVIDIA
 driver. Use https://pytorch.org/get-started/locally/. Then install:
 
-\`\`\`bash
+```bash
 python -m pip install -r backend/requirements-vision.txt
-\`\`\`
+```
 
 Meta's repository documents PyTorch 2.7.1 or newer for its training/evaluation
 environment. The application uses the inference hub entry point; the exact
@@ -53,17 +53,17 @@ machine.
 
 ## 4. Configure local model paths
 
-Set these variables in \`.env.local\` using paths that exist in your WSL
+Set these variables in `.env.local` using paths that exist in your WSL
 environment. Windows paths are supported by RoomStudio's local path resolver.
 
-\`\`\`env
+```env
 DINOV3_REPO_PATH=/path/to/RoomStudio/models/dinov3
 DINOV3_BACKBONE_WEIGHTS=/path/to/dinov3_vitl16_pretrain_lvd1689m.pth
 DINOV3_DINOTXT_WEIGHTS=/path/to/dinov3_vitl16_dinotxt_vision_head_and_text_encoder.pth
 DINOV3_BPE_PATH=/path/to/bpe_simple_vocab_16e6.txt.gz
 ROOMSTUDIO_VISION_DEVICE=auto
 DINOV3_MASK_THRESHOLD=0.25
-\`\`\`
+```
 
 Use the actual downloaded filenames. The values above are examples, not
 pre-populated or verified paths. Never put private download URLs or tokens in
@@ -73,19 +73,19 @@ Git.
 
 Restart the RoomStudio API, then run:
 
-\`\`\`bash
+```bash
 python scripts/diagnose_vision.py
-\`\`\`
+```
 
-Check \`GET /api/vision/status\`. It should report
-\`ready_for_smoke_test\` once all files and packages are available. This is a
+Check `GET /api/vision/status`. It should report
+`ready_for_smoke_test` once all files and packages are available. This is a
 configuration check, not proof of successful inference.
 
 Run inference against a furniture photograph:
 
-\`\`\`bash
+```bash
 python scripts/smoke_test_vision.py /path/to/room.jpg --prompt "sofa ."
-\`\`\`
+```
 
 The script saves detection overlays, the proposed mask, and the transparent
 cutout for visual review. Inspect the mask and correct it in the RoomStudio
@@ -102,11 +102,11 @@ inference.
 
 ## 7. API compatibility
 
-The existing \`/api/vision/detect\` and \`/api/vision/segment\` endpoints keep
+The existing `/api/vision/detect` and `/api/vision/segment` endpoints keep
 their response shape so room-object persistence, the mask editor, asset
 persistence, and furniture replacement continue to use the same workflow.
 Segmentation uses the persisted object's label as its text prompt. Requests
-without a persisted object can provide the optional \`label\` field.
+without a persisted object can provide the optional `label` field.
 
 The old Grounding DINO and SAM2 environment variables are no longer read by
 the active vision service. Existing room objects, saved masks, cutouts, and
