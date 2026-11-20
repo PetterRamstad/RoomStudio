@@ -24,3 +24,7 @@ workflows/comfyui_api_workflow.json
 *.engine
 .DS_Store
 Thumbs.db
+
+# Playwright
+test-results/
+playwright-report/
