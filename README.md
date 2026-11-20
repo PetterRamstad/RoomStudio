@@ -234,3 +234,15 @@ Deploy the Vite project as a static frontend with build command `npm run build` 
 ## Security and Git hygiene
 
 Do not commit `.env.local`, user images, dataset contents, model weights, or generated output. Keep SwarmUI bound to localhost or behind a secured private network.
+
+## End-to-end tests (Playwright)
+
+Browser tests live in `e2e/` and run against the Vite dev server with the backend fully mocked (`page.route`), so no API, SwarmUI or GPU is needed.
+
+```bash
+npm ci
+npx playwright install chromium   # one-time browser download
+npm run test:e2e
+```
+
+Notes: the photo tools, API status panel and result review are only shown in the Furniture editor workspace, and Google Fonts requests are stubbed to keep tests offline.
