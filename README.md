@@ -246,3 +246,18 @@ npm run test:e2e
 ```
 
 Notes: the photo tools, API status panel and result review are only shown in the Furniture editor workspace, and Google Fonts requests are stubbed to keep tests offline.
+
+
+## Check everything
+
+`scripts/check.py` runs the same steps as CI (`compileall`, `pytest`, `npm run build`) and prints one PASS/FAIL line per step. Every step runs even if an earlier one fails. It never installs anything: run `npm ci` and `scripts/setup.ps1` first. Launch it with the project's virtualenv Python.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\check.py
+```
+
+```bash
+python scripts/check.py
+```
+
+Options: `--dry-run` prints the commands without running them; `--e2e` also runs `npm run test:e2e` (needs Chromium from `npx playwright install chromium`). The E2E step runs with `CI=1`, so a server already on port 5173 makes it fail instead of being reused, a flaky test gets one retry (and then passes silently), and a committed `test.only` fails the run. Exit codes: 0 all passed, 1 a step failed, 2 a prerequisite is missing (nothing ran).
