@@ -42,7 +42,7 @@ def preflight(e2e: bool) -> list[str]:
     if shutil.which("npm") is None:
         bad.append("npm not found: install Node.js 20+")
     if importlib.util.find_spec("pytest") is None:
-        bad.append("pytest not importable: launch with the .venv Python (scripts/setup.ps1)")
+        bad.append("pytest not importable: launch with the project venv Python (see README setup)")
     if e2e and not (ROOT / "node_modules" / "@playwright" / "test").is_dir():
         bad.append("@playwright/test missing: run `npm ci`")
     return bad
@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Run compileall, pytest and the frontend build, like CI.",
         epilog="--e2e also runs `npm run test:e2e` with CI=1 for that step only: "
-        "no reuse of a server already on port 5173, one retry per flaky test "
+        "no reuse of a server already on 127.0.0.1:5173, one retry per flaky test "
         "(a retried pass is not flagged), and test.only fails the run.",
     )
     parser.add_argument("--e2e", action="store_true", help="also run the Playwright tests")
@@ -77,8 +77,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{'PASS' if code == 0 else 'FAIL'}  {name}")
         if name == "e2e" and code:
             print(
-                "  If Chromium is missing: npx playwright install chromium "
-                "(one-time download, the owner decides)"
+                "  One possible cause: Chromium is missing (npx playwright install chromium, "
+                "a one-time download the owner decides) or 127.0.0.1:5173 is already in use."
             )
     return 1 if any(code for _, code in results) else 0
 
