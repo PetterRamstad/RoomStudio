@@ -1,5 +1,11 @@
 # RoomStudio
 
+RoomStudio is a room planner and AI furniture-replacement tool: you plan a room in 3D and 2D, upload a photo of the real room, mark a piece of furniture and get an edited image back. It is a working prototype with documented limits. Stack: React, TypeScript and Three.js in the browser; Python, FastAPI and SQLite on the backend; SwarmUI/SDXL for inpainting and Meta DINOv3 for vision.
+
+<!-- TODO-IMAGE: 3D room view in the Planner workspace with furniture placed -->
+
+Case study: [RoomStudio case study](https://github.com/PetterRamstad/portfolio/blob/main/projects/roomstudio.md)
+
 Current phased implementation status and remaining validation gates are recorded in [Phase 0–7 implementation report](docs/PHASE_IMPLEMENTATION_REPORT.md). This branch's additions are tracked in [improvement implementation status](docs/IMPROVEMENT_IMPLEMENTATION_STATUS.md), with a [manual regression smoke-test checklist](docs/SMOKE_TEST_CHECKLIST.md).
 
 A local-first AI interior design and 3D room planning workspace. The frontend runs in a browser, while the API and AI inference run on your own PC. Vercel can host the static frontend, but it does not host your local GPU process.
@@ -27,7 +33,7 @@ The setup creates a virtual environment, installs backend and frontend dependenc
 Configure your existing dataset and SwarmUI in `.env.local`:
 
 ```env
-INTERIOR_DATASET_ROOT=D:/your/path/to/interior-dataset
+INTERIOR_DATASET_ROOT=/path/to/interior-dataset
 VITE_API_BASE_URL=http://127.0.0.1:8000
 SWARMUI_URL=http://127.0.0.1:7801
 SWARMUI_MODEL=OfficialStableDiffusion/sd_xl_base_1.0
@@ -94,8 +100,8 @@ Set optional local storage values in `.env.local` if you do not want to use the 
 
 ```env
 # Defaults: data/roomstudio.sqlite3 and outputs/roomstudio/
-# ROOMSTUDIO_DB_PATH=D:/RoomStudioData/roomstudio.sqlite3
-# ROOMSTUDIO_ARTIFACT_ROOT=D:/RoomStudioData/artifacts
+# ROOMSTUDIO_DB_PATH=/path/to/RoomStudioData/roomstudio.sqlite3
+# ROOMSTUDIO_ARTIFACT_ROOT=/path/to/RoomStudioData/artifacts
 ROOMSTUDIO_MAX_UPLOAD_BYTES=15728640
 ROOMSTUDIO_VISION_DEVICE=auto
 ```
@@ -144,9 +150,9 @@ RoomStudio includes an experimental subprocess worker for InSpatio-World 1.5. It
 Configure these values in `.env.local` using the actual paths on your machine:
 
 ```env
-INSPATIO_WORLD_ROOT=D:/AI/inspatio-world-v1.5
-INSPATIO_WORLD_PYTHON=D:/AI/inspatio-env/python.exe
-INSPATIO_SCENE_TEMPLATE=D:/AI/inspatio-world-v1.5/examples/image_example_00
+INSPATIO_WORLD_ROOT=/path/to/inspatio-world-v1.5
+INSPATIO_WORLD_PYTHON=/path/to/inspatio-env/python.exe
+INSPATIO_SCENE_TEMPLATE=/path/to/inspatio-world-v1.5/examples/image_example_00
 INSPATIO_OUTPUT_ROOT=
 INSPATIO_QUEUE_SIZE=3
 INSPATIO_TIMEOUT_SECONDS=1800
@@ -193,13 +199,13 @@ $env:ROOMSTUDIO_API_TOKEN = "<same private token configured in backend .env.loca
 
 ```powershell
 # DINOv3/dino.txt furniture proposals, segmentation mask, and human review
-.\.venv\Scripts\python.exe scripts\smoke_test_vision.py D:\path\to\room.jpg --prompt "sofa ."
+.\.venv\Scripts\python.exe scripts\smoke_test_vision.py /path/to/room.jpg --prompt "sofa ."
 
 # SwarmUI/SDXL inpainting from a source image and same-size white-edit/black-preserve mask
-.\.venv\Scripts\python.exe scripts\smoke_test_swarmui_inpaint.py D:\path\to\room.jpg D:\path\to\mask.png
+.\.venv\Scripts\python.exe scripts\smoke_test_swarmui_inpaint.py /path/to/room.jpg /path/to/mask.png
 
 # Isolated InSpatio depth/camera preparation and viewpoint-video inference
-.\.venv\Scripts\python.exe scripts\smoke_test_inspatio.py D:\path\to\room.jpg --trajectory orbit
+.\.venv\Scripts\python.exe scripts\smoke_test_inspatio.py /path/to/room.jpg --trajectory orbit
 ```
 
 Results default to the ignored `outputs/` directory. The vision script picks the highest-confidence candidate for its first automated segmentation, so review the saved mask before replacement. The InSpatio script polls a persistent job and prints the retry URL on failure. Passing a script is evidence for that particular local model/configuration only, not proof of general quality.
