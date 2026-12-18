@@ -6,7 +6,7 @@ RoomStudio is a room planner and AI furniture-replacement tool: you plan a room 
 
 Case study: [RoomStudio case study](https://github.com/PetterRamstad/portfolio/blob/main/projects/roomstudio.md)
 
-Current phased implementation status and remaining validation gates are recorded in [Phase 0–7 implementation report](docs/PHASE_IMPLEMENTATION_REPORT.md). This branch's additions are tracked in [improvement implementation status](docs/IMPROVEMENT_IMPLEMENTATION_STATUS.md), with a [manual regression smoke-test checklist](docs/SMOKE_TEST_CHECKLIST.md).
+Current phased implementation status and remaining validation gates are recorded in [Phase 0–7 implementation report](docs/PHASE_IMPLEMENTATION_REPORT.md). Later additions are tracked in [improvement implementation status](docs/IMPROVEMENT_IMPLEMENTATION_STATUS.md), with a [manual regression smoke-test checklist](docs/SMOKE_TEST_CHECKLIST.md).
 
 A local-first AI interior design and 3D room planning workspace. The frontend runs in a browser, while the API and AI inference run on your own PC. Vercel can host the static frontend, but it does not host your local GPU process.
 
