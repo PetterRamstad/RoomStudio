@@ -4,7 +4,7 @@ RoomStudio is a room planner and AI furniture-replacement tool: you plan a room 
 
 <!-- TODO-IMAGE: 3D room view in the Planner workspace with furniture placed -->
 
-Case study: [RoomStudio case study](https://github.com/PetterRamstad/portfolio/blob/main/projects/roomstudio.md)
+Case study: [RoomStudio case study](https://github.com/PetterRamstad/portifolio/blob/main/projects/roomstudio.md)
 
 The frontend runs in a browser, while the API and AI inference run on your own PC. Vercel can host the static frontend, but it does not host your local GPU process.
 
