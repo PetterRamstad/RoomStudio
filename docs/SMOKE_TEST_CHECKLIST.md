@@ -14,6 +14,8 @@ Run this checklist after frontend, API, mask-editor or inference changes. It doe
 
 - [ ] Switch between Planner and Furniture editor and back. Room dimensions, furniture positions, source photo, mask, generated result and recommendation state should be preserved.
 - [ ] Change 3D objects, dimensions, colors and floor-plan positions repeatedly. Check the scene stays interactive and no console error appears.
+- [ ] Reload the page and confirm the layout is restored. Undo and redo a drag, a rotation and a removal.
+- [ ] On a real phone, drag furniture in both views and paint a mask with a finger.
 - [ ] Confirm the floor-plan workspace remains usable if WebGL initialization fails or is unavailable.
 
 ## 3. Photo-based furniture replacement

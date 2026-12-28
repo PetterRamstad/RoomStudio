@@ -18,7 +18,7 @@ export default function GlbSceneViewer({ scene }: Props) {
     let ownedScene: THREE.Scene | null = null;
     try {
       ownedScene = new THREE.Scene();
-      ownedScene.background = new THREE.Color("#e9e7e0");
+      ownedScene.background = new THREE.Color("#dbe3df");
       const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 10000);
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -82,8 +82,7 @@ export default function GlbSceneViewer({ scene }: Props) {
 
   return <div className="glb-viewer-shell">
     <div className="glb-viewer-canvas" ref={hostRef} aria-label="Imported GLB scene viewer" />
-    <div className="glb-viewer-hint">Drag to orbit · Scroll to zoom</div>
+    <div className="glb-viewer-hint">Drag to look around, scroll to zoom</div>
     {error && <div className="glb-viewer-error" role="alert">{error}</div>}
-    {!scene && <div className="glb-viewer-empty"><strong>Imported scene preview</strong><span>Export a room or choose a GLB file to inspect it here.</span></div>}
   </div>;
 }
