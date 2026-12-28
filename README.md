@@ -77,11 +77,11 @@ python -m uvicorn backend.app:app --reload --host 127.0.0.1 --port 8000
 ## What works
 
 - Separate Planner and Furniture editor workspaces. Switching workspaces preserves the underlying room and editing state.
-- Editable room dimensions and furniture properties
-- Interactive Three.js 3D scene and orbit controls
-- Draggable 2D floor plan
-- Add/remove furniture, adjust colors and positions
-- Export the room layout as JSON
+- Editable room dimensions and furniture properties, with autosave in the browser and undo/redo
+- 3D view with recognisable furniture, drag to move, and walls that step aside for the camera
+- 2D floor plan with drag, snapping, distances to the walls and keyboard control (arrow keys, `R` to rotate, `Delete`)
+- Add, rename, rotate, duplicate and remove furniture, with a warning when pieces overlap
+- Save and open room layouts as JSON, and export the room as GLB, from the **Files** dialog
 - Backend health and local dataset inventory endpoints
 - Native SwarmUI API integration for text-to-image generation
 - Manual mask painting on an uploaded room photo and SwarmUI inpainting request for targeted furniture replacement
@@ -89,6 +89,17 @@ python -m uvicorn backend.app:app --reload --host 127.0.0.1 --port 8000
 - Before/after result reveal, keyboard-accessible image preview, and explicit positive/negative preference feedback
 - CPU-only image quality diagnostic metrics for changes outside the mask and approximate target-color adherence
 - CI checks for frontend build and backend tests
+
+### Frontend layout
+
+- `src/App.tsx`: header, workspace switch and autosave
+- `src/project.ts`: the saved project format
+- `src/features/planner/`: 3D view, floor plan and panels. `layout.ts` holds all layout rules without React
+- `src/features/editor/`: photo, mask, result review and the server tools
+- `src/features/files/`: layout files and GLB import/export
+- `src/components/`, `src/styles/`: shared parts and design tokens
+
+See [UI improvements](docs/UI_IMPROVEMENTS.md) for the reasoning and what is left.
 
 The room is currently assembled from simple geometry. The 3D objects are not yet linked to furniture pixels in an uploaded photo. Manual mask painting is the current bridge between the room photo and the inpainting request.
 
@@ -134,7 +145,7 @@ RoomStudio defaults to `ROOMSTUDIO_DEPLOYMENT_MODE=local`: API and asset routes 
 
 1. Upload a photo of the real room.
 2. Paint red over the furniture item you want to replace, without painting walls/floor or surrounding furniture.
-3. Describe the replacement in the design brief, e.g. “replace the marked sofa with a compact light beige linen sofa”.
+3. Say what you are replacing, then describe the new piece, e.g. “a compact light beige linen sofa”.
 4. Click **Replace marked furniture**.
 5. Review the result and adjust the mask/prompt if the generated result changes areas outside the target.
 
@@ -145,7 +156,7 @@ The backend calls SwarmUI's native `/API/GetNewSession` and `/API/GenerateText2I
 
 ## Optional spatial-view exploration with InSpatio
 
-RoomStudio includes an experimental subprocess worker for InSpatio-World 1.5. It keeps InSpatio's Python/CUDA dependencies separate from FastAPI and runs one inference at a time. Upload a room photo and use **Explore room viewpoints** to queue a job and preview the returned MP4.
+RoomStudio includes an experimental subprocess worker for InSpatio-World 1.5. It keeps InSpatio's Python/CUDA dependencies separate from FastAPI and runs one inference at a time. Upload a room photo and open **Viewpoint video** under More tools to queue a job and preview the returned MP4.
 
 Configure these values in `.env.local` using the actual paths on your machine:
 
@@ -251,7 +262,7 @@ npx playwright install chromium   # one-time browser download
 npm run test:e2e
 ```
 
-Notes: the photo tools, API status panel and result review are only shown in the Furniture editor workspace, and Google Fonts requests are stubbed to keep tests offline.
+Notes: the photo tools, connection status and result review are only shown in the Furniture editor workspace. Fonts are bundled with the app, so nothing is requested from Google Fonts.
 
 
 ## Check everything

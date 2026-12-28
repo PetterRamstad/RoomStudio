@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Check, Database, ScanSearch, Sparkles, Tag } from "lucide-react";
-import { requestBlob, requestJson as sharedRequestJson } from "./api/client";
+import { Bot, Check, Database, History, Plug, ScanSearch, Sparkles, Tag, ThumbsUp } from "lucide-react";
+import { requestBlob, ApiRequestError, requestJson as sharedRequestJson } from "../../api/client";
 
 type Product = {
   id: string;
@@ -68,6 +68,8 @@ type DependencyStatus = {
 };
 
 type Props = {
+  onConnection: (connection: "demo" | "checking" | "online" | "offline") => void;
+  onTargetFurniture: (name: string) => void;
   apiBase: string;
   apiToken: string;
   onApiTokenChange: (token: string) => void;
@@ -87,7 +89,12 @@ async function requestJsonRaw<T>(url: string, init?: RequestInit, apiToken = "")
   return sharedRequestJson<T>(url, init, apiToken);
 }
 
+/** Turns server states such as not_configured into words. */
+const plainState = (state?: string) => state === "not_configured" ? "not set up" : (state || "unknown").replace(/_/g, " ");
+
 export default function RoomStudioWorkflow({
+  onConnection,
+  onTargetFurniture,
   apiBase,
   apiToken,
   onApiTokenChange,
@@ -108,11 +115,11 @@ export default function RoomStudioWorkflow({
   const [feedbackChoiceId, setFeedbackChoiceId] = useState("");
   const [preferenceFeedbackType, setPreferenceFeedbackType] = useState<"choose" | "dislike" | "not_interested">("choose");
   const [preferenceVersion, setPreferenceVersion] = useState(0);
-  const [newId, setNewId] = useState("catalog-sofa-1");
-  const [newName, setNewName] = useState("Beige linen sofa");
-  const [newCategory, setNewCategory] = useState("sofa");
-  const [newStyle, setNewStyle] = useState("Scandinavian");
-  const [newMaterial, setNewMaterial] = useState("beige, linen, oak");
+  const [newId, setNewId] = useState("");
+  const [newName, setNewName] = useState("");
+  const [newCategory, setNewCategory] = useState("");
+  const [newStyle, setNewStyle] = useState("");
+  const [newMaterial, setNewMaterial] = useState("");
   const [newSource, setNewSource] = useState("");
   const [newProductUrl, setNewProductUrl] = useState("");
   const [newImageUrl, setNewImageUrl] = useState("");
@@ -185,12 +192,17 @@ export default function RoomStudioWorkflow({
   const refreshDependencies = useCallback(async () => {
     if (!apiBase) return;
     setCheckingDependencies(true);
+    onConnection("checking");
     setDependencyError("");
     try {
       const result = await requestJson<DependencyStatus>(api("/api/dependencies/status"));
       setDependencyStatus(result);
+      onConnection("online");
     } catch (caught) {
-      setDependencyError(caught instanceof Error ? caught.message : "Dependency diagnostic request failed.");
+      setDependencyError(caught instanceof Error ? caught.message : "Could not check the server.");
+      setDependencyStatus(null);
+      // An HTTP error still means that a server answered, for example when it asks for a token.
+      onConnection(caught instanceof ApiRequestError ? "online" : "offline");
     } finally {
       setCheckingDependencies(false);
     }
@@ -253,7 +265,7 @@ export default function RoomStudioWorkflow({
       onRoomIdChange(room.id);
       setMaskAssetId("");
       setMaskUrl("");
-      setMessage("Room photograph and metadata saved to local persistent storage.");
+      setMessage("Room saved on your server.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not save the room.");
     } finally {
@@ -278,7 +290,7 @@ export default function RoomStudioWorkflow({
       setMaskAssetId(result.maskAsset.id);
       setMaskUrl(manualMaskImage);
       setSelectedDetection(null);
-      setMessage("Manual mask saved as a room asset. Review it before generating the replacement.");
+      setMessage("Your painted area is ready. Choose a product, then replace.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not save the manual mask.");
     } finally {
@@ -304,7 +316,7 @@ export default function RoomStudioWorkflow({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          id: newId.trim(),
+          id: newId.trim() || `${newName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80) || "product"}-${Date.now().toString(36)}`,
           name: newName.trim(),
           category: newCategory.trim().toLowerCase(),
           source: newSource.trim(),
@@ -347,7 +359,7 @@ export default function RoomStudioWorkflow({
       setRoomObjects(result.objects || []);
       setMessage(result.candidates.length
         ? result.message
-        : "No furniture matched this prompt. Refine the prompt or use the manual mask editor.");
+        : "No furniture found. Paint over the piece yourself instead.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Furniture detection failed.");
     } finally {
@@ -379,6 +391,7 @@ export default function RoomStudioWorkflow({
       });
       const previewUrl = await fetchAssetObjectUrl(result.maskUrl);
       setSelectedDetection(detection);
+      onTargetFurniture(detection.label);
       setMaskAssetId(result.maskAsset.id);
       setMaskUrl(previewUrl);
       if (result.object) {
@@ -387,8 +400,7 @@ export default function RoomStudioWorkflow({
           result.object as RoomObject,
         ]);
       }
-      setMessage("Segmentation created and saved to the room object (match score " + result.confidence.toFixed(2) +
-        "). Check the mask preview. It is not used until you click a replacement action.");
+      setMessage("Marked the " + detection.label + ". Check the preview before you replace it.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Segmentation failed.");
     } finally {
@@ -453,7 +465,7 @@ export default function RoomStudioWorkflow({
       setHistoricalPreviewVersionId(null);
       setPersistedResultUrl(result.imageDataUrl);
       await loadDesignVersions();
-      setMessage("Replacement saved. Compare the original and generated images in the “Review your furniture replacement” panel in the main workspace.");
+      setMessage("Replacement saved. Compare it with your photo in the result view.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Furniture replacement failed.");
     } finally {
@@ -479,7 +491,7 @@ export default function RoomStudioWorkflow({
         }),
       });
       setWorkflow(result);
-      setMessage("The bounded design workflow has prepared a plan. No generation starts before approval.");
+      setMessage("The plan is ready. Nothing is generated before you approve it.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not create the design plan.");
     } finally {
@@ -497,7 +509,7 @@ export default function RoomStudioWorkflow({
         method: "POST",
       });
       setWorkflow(result);
-      setMessage("Plan approved. Execution remains a separate explicit action.");
+      setMessage("Plan approved. Run it when you are ready.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not approve the plan.");
     } finally {
@@ -521,7 +533,7 @@ export default function RoomStudioWorkflow({
       setHistoricalPreviewVersionId(null);
       setPersistedResultUrl(result.result.imageDataUrl);
       await loadDesignVersions();
-      setMessage("Agent replacement saved. Compare the original and generated images in the main workspace review panel.");
+      setMessage("Replacement saved. Compare it with your photo in the result view.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Agent workflow execution failed.");
     } finally {
@@ -571,7 +583,7 @@ export default function RoomStudioWorkflow({
       });
       setPersistedResultUrl(generatedResult);
       await loadDesignVersions();
-      setMessage("Generated result saved as a version. The original source remains unchanged.");
+      setMessage("Version saved.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not save the design version.");
     } finally {
@@ -579,63 +591,64 @@ export default function RoomStudioWorkflow({
     }
   }
 
-  return <section className="workflow-panel">
-    <div className="wf-title">
-      <Database size={16}/>
-      <div><strong>Room workflow</strong><small>Persistence · vision · catalog · preferences · agent</small></div>
-    </div>
-    {!apiBase && <p className="wf-hint">Set VITE_API_BASE_URL and start the local API to use project persistence and model tools.</p>}
-    <div className="wf-step wf-api-token">
-      <label>Private API bearer token (optional)
+  return <div className="tools">
+    <h2>More tools</h2>
+    {message && <p className="alert alert-info" role="status">{message}</p>}
+    {error && <p className="alert alert-error" role="alert">{error}</p>}
+    <details className="tool">
+      <summary><Plug size={16}/> Connection</summary>
+      <div className="tool-body">
+      <label className="field"><span>Access token (optional)</span>
         <input
           type="password"
           autoComplete="off"
           value={apiToken}
           onChange={(event) => onApiTokenChange(event.target.value)}
-          placeholder="Enter token only if ROOMSTUDIO_API_TOKEN is configured"
+          placeholder="Only if the server asks for one"
         />
       </label>
-      <small>Kept only in this browser session. Do not put a server secret in VITE_API_TOKEN or another public build-time variable.</small>
-    </div>
-    <div className="wf-step wf-dependency-status">
-      <div className="wf-step-title">Service diagnostics</div>
+      <p className="note">The token is forgotten when you close or reload this page.</p>
       <button type="button" disabled={!apiBase || checkingDependencies} onClick={() => void refreshDependencies()}>
-        {checkingDependencies ? "Checking services…" : "Refresh service status"}
+        {checkingDependencies ? "Checking…" : "Check again"}
       </button>
       {dependencyStatus && <>
-        <div className="wf-service-row"><span>Local API</span><strong>{dependencyStatus.localApi?.state || "unknown"}</strong></div>
-        <div className="wf-service-row"><span>SwarmUI endpoint</span><strong>{dependencyStatus.swarmui?.state || "unknown"}</strong></div>
-        <div className="wf-service-row"><span>DINO / SAM2</span><strong>{dependencyStatus.vision?.state === "ready_for_smoke_test" ? "configured, smoke test needed" : "needs configuration"}</strong></div>
-        <div className="wf-service-row"><span>InSpatio</span><strong>{dependencyStatus.inspatio?.ready ? "configured, smoke test needed" : (dependencyStatus.inspatio?.state || "unknown")}</strong></div>
+        <div className="wf-service-row"><span>Local API</span><strong>{plainState(dependencyStatus.localApi?.state)}</strong></div>
+        <div className="wf-service-row"><span>Image generation (SwarmUI)</span><strong>{plainState(dependencyStatus.swarmui?.state)}</strong></div>
+        <div className="wf-service-row"><span>Furniture detection (DINOv3)</span><strong>{dependencyStatus.vision?.state === "ready_for_smoke_test" ? "set up, not tested" : "not set up"}</strong></div>
+        <div className="wf-service-row"><span>Viewpoint video (InSpatio)</span><strong>{dependencyStatus.inspatio?.ready ? "set up, not tested" : plainState(dependencyStatus.inspatio?.state)}</strong></div>
         <small>{dependencyStatus.note || "Readiness and reachability checks are not inference quality tests."}</small>
       </>}
-      {dependencyError && <div className="wf-error" role="alert">{dependencyError}</div>}
-    </div>
+      {dependencyError && <p className="alert alert-error" role="alert">{dependencyError}</p>}
+      </div>
+    </details>
 
-    <div className="wf-step">
-      <div className="wf-step-title">1. Save room project</div>
-      <p>{roomId ? "Saved room ID: " + roomId : "Save the uploaded photograph and metadata to local persistent storage."}</p>
+    <details className="tool">
+      <summary><Database size={16}/> Save the room project</summary>
+      <div className="tool-body">
+      <p>{roomId ? "This room is saved on your server." : "Stores the photo on your server. The tools below need a saved room."}</p>
       <button type="button" disabled={!apiBase || !sourceImage || Boolean(roomId) || busy} onClick={saveRoom}>
-        <Database size={14}/>{roomId ? "Room saved" : "Save room locally"}
+        <Database size={14}/>{roomId ? "Room saved" : "Save room"}
       </button>
-    </div>
+      </div>
+    </details>
 
-    <div className="wf-step">
-      <div className="wf-step-title"><ScanSearch size={14}/> 2. Detect and segment furniture</div>
-      <p>Uses Meta DINOv3 ViT-L/16 with dino.txt for open-vocabulary furniture proposals and masks. Review candidates and refine the proposed mask before replacing anything.</p>
-      <label>Detection scope
+    <details className="tool">
+      <summary><ScanSearch size={16}/> Find furniture automatically</summary>
+      <div className="tool-body">
+      <p>Suggests furniture in your photo and marks it for you. Check the marked area before you replace anything.</p>
+      <label className="field"><span>Look for</span>
         <select value={detectionScope} onChange={(event) => {
           setDetectionScope(event.target.value as "all" | "selected");
           setDetections([]); setSelectedDetection(null); setMaskAssetId(""); setMaskUrl("");
         }} disabled={busy}>
-          <option value="all">All furniture categories</option>
-          <option value="selected">Selected planner item only ({selectedFurniture})</option>
+          <option value="all">All furniture</option>
+          <option value="selected">Only: {selectedFurniture}</option>
         </select>
       </label>
       <button type="button" disabled={!apiBase || !roomId || !sourceImage || busy} onClick={detectFurniture}>
-        <ScanSearch size={14}/>{busy ? "Working…" : detectionScope === "all" ? "Detect all furniture" : "Detect " + selectedFurniture.toLowerCase()}
+        <ScanSearch size={14}/>{busy ? "Working…" : detectionScope === "all" ? "Find all furniture" : "Find " + selectedFurniture.toLowerCase()}
       </button>
-      {detections.length > 0 && <small>{detections.length} candidate{detections.length === 1 ? "" : "s"} found. Select a box to inspect it, then segment only the object you intend to replace.</small>}
+      {detections.length > 0 && <small>{detections.length} found. Choose the piece you want to replace.</small>}
       {sourceImage && detections.length > 0 && <div style={{ position: "relative", width: "100%", lineHeight: 0, margin: "12px 0", borderRadius: 8, overflow: "hidden" }}>
         <img src={sourceImage} alt="Room photo with detected furniture bounding boxes" style={{ display: "block", width: "100%", height: "auto" }} />
         {detections.map((item) => {
@@ -647,7 +660,7 @@ export default function RoomStudioWorkflow({
             type="button"
             aria-label={`Select ${item.label}, similarity score ${Math.round(item.confidence * 100)} percent`}
             aria-pressed={active}
-            title={`${item.label} · match score ${Math.round(item.confidence * 100)}%`}
+            title={`${item.label}, match score ${Math.round(item.confidence * 100)}%`}
             onClick={() => setSelectedDetection(item)}
             disabled={busy}
             style={{
@@ -656,8 +669,8 @@ export default function RoomStudioWorkflow({
               top: `${item.box.y1 / height * 100}%`,
               width: `${Math.max(0, item.box.x2 - item.box.x1) / width * 100}%`,
               height: `${Math.max(0, item.box.y2 - item.box.y1) / height * 100}%`,
-              border: active ? "3px solid #f59e0b" : "2px solid #4f8a5b",
-              background: active ? "rgba(245, 158, 11, 0.12)" : "rgba(79, 138, 91, 0.08)",
+              border: active ? "3px solid #f2b705" : "2px solid #24503c",
+              background: active ? "rgba(242, 183, 5, 0.22)" : "rgba(36, 80, 60, 0.12)",
               padding: 0,
               borderRadius: 3,
               cursor: "pointer",
@@ -665,35 +678,36 @@ export default function RoomStudioWorkflow({
           />;
         })}
       </div>}
-      {detections.map((item) => <div className="wf-detection" key={item.candidateId} style={{ border: selectedDetection?.candidateId === item.candidateId ? "1px solid #4f8a5b" : undefined }}>
-        <span>{item.label} · match score {(item.confidence * 100).toFixed(0)}%</span>
-        <button type="button" disabled={busy} onClick={() => void segmentFurniture(item)}>Segment</button>
+      {detections.map((item) => <div className="wf-detection" key={item.candidateId} style={{ border: selectedDetection?.candidateId === item.candidateId ? "1px solid #24503c" : undefined }}>
+        <span>{item.label}, match score {(item.confidence * 100).toFixed(0)}%</span>
+        <button type="button" disabled={busy} onClick={() => void segmentFurniture(item)}>Mark this</button>
       </div>)}
       {maskUrl && <div className="wf-mask">
         <img src={maskUrl} alt="Proposed binary furniture mask"/>
-        <span>Reviewed mask preview. Black pixels are preserved and white pixels are edited.</span>
+        <span>White is replaced, black is kept.</span>
       </div>}
-      {selectedDetection && <small>Selected box: {Math.round(selectedDetection.box.x1)}, {Math.round(selectedDetection.box.y1)} to {Math.round(selectedDetection.box.x2)}, {Math.round(selectedDetection.box.y2)}</small>}
       {roomId && manualMaskImage && <button type="button" disabled={busy} onClick={saveManualMask}>
-        <Check size={14}/>Save current manual mask for replacement
+        <Check size={14}/>Use my painted area
       </button>}
-      {maskAssetId && <small>Selected mask asset: {maskAssetId}</small>}
+      {maskAssetId && <small>A marked area is ready for the catalog product.</small>}
       {roomObjects.length > 0 && <div className="wf-saved-objects">
-        <strong>{roomObjects.length} persisted room object{roomObjects.length === 1 ? "" : "s"}</strong>
+        <strong>{roomObjects.length} saved piece{roomObjects.length === 1 ? "" : "s"}</strong>
         {roomObjects.map((item) => {
           const segmentation = item.attributes?.segmentation as { status?: string; confidence?: number } | undefined;
           return <div className="wf-detection" key={item.id}>
-            <span>{item.label} · {item.confidence == null ? "match score unavailable" : "match score " + (item.confidence * 100).toFixed(0) + "%"}
-              <small> · {item.maskAssetId ? "mask saved" : "awaiting segmentation"}{item.cutoutAssetId ? " · cutout saved" : ""}{segmentation?.status ? " · " + segmentation.status : ""}</small>
+            <span>{item.label}, {item.confidence == null ? "match score unavailable" : "match score " + (item.confidence * 100).toFixed(0) + "%"}
+              <small>, {item.maskAssetId ? "mask saved" : "not marked yet"}{item.cutoutAssetId ? ", cutout saved" : ""}{segmentation?.status ? ", " + segmentation.status : ""}</small>
             </span>
           </div>;
         })}
       </div>}
-    </div>
+      </div>
+    </details>
 
-    <div className="wf-step">
-      <div className="wf-step-title"><Tag size={14}/> 3. Furniture catalog</div>
-      <label>Replacement product
+    <details className="tool">
+      <summary><Tag size={16}/> Use a catalog product</summary>
+      <div className="tool-body">
+      <label className="field"><span>Replacement product</span>
         <select value={productId} onChange={(event) => setProductId(event.target.value)}>
           <option value="">Select a catalog product</option>
           {products.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.category})</option>)}
@@ -704,28 +718,29 @@ export default function RoomStudioWorkflow({
           {item.imageUrl && <img src={item.imageUrl} alt="" className="wf-product-image"/>}
           <div>
             <button type="button" className={productId === item.id ? "wf-selected" : ""} onClick={() => setProductId(item.id)}>{item.name}</button>
-            <small>{item.styleTags.join(", ") || "No style tags"} · {item.dimensionsVerified ? "dimensions verified" : "dimensions unverified"}</small>
+            <small>{item.styleTags.join(", ") || "No style tags"}, {item.dimensionsVerified ? "dimensions verified" : "dimensions unverified"}</small>
             {item.productUrl && <a href={item.productUrl} target="_blank" rel="noreferrer">Open product source</a>}
           </div>
         </div>
       </div>)}
+      <details className="nested">
+      <summary>Add a product to the catalog</summary>
       <form className="wf-add-product" onSubmit={addProduct}>
-        <strong>Add a catalog item with source information</strong>
-        <input value={newId} onChange={(e) => setNewId(e.target.value)} placeholder="Unique product ID" required/>
-        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Product name" required/>
+        <input value={newId} onChange={(e) => setNewId(e.target.value)} placeholder="Product ID (optional)" aria-label="Product ID"/>
+        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Product name" aria-label="Product name" required/>
         <div className="wf-two-fields">
-          <input value={newCategory} onChange={(e) => setNewCategory(e.target.value)} placeholder="Category" required/>
-          <input value={newSource} onChange={(e) => setNewSource(e.target.value)} placeholder="Brand/store/source" required/>
+          <input value={newCategory} onChange={(e) => setNewCategory(e.target.value)} placeholder="Category" aria-label="Category" required/>
+          <input value={newSource} onChange={(e) => setNewSource(e.target.value)} placeholder="Brand/store/source" aria-label="Brand/store/source" required/>
         </div>
-        <input value={newProductUrl} onChange={(e) => setNewProductUrl(e.target.value)} placeholder="Product URL (https://…)"/>
-        <input value={newImageUrl} onChange={(e) => setNewImageUrl(e.target.value)} placeholder="Product image URL (optional)"/>
-        <input value={newAttribution} onChange={(e) => setNewAttribution(e.target.value)} placeholder="Image attribution / license"/>
-        <input value={newStyle} onChange={(e) => setNewStyle(e.target.value)} placeholder="Style tags, comma separated"/>
-        <input value={newMaterial} onChange={(e) => setNewMaterial(e.target.value)} placeholder="Colors/materials, comma separated"/>
+        <input value={newProductUrl} onChange={(e) => setNewProductUrl(e.target.value)} placeholder="Product URL (https://…)" aria-label="Product URL"/>
+        <input value={newImageUrl} onChange={(e) => setNewImageUrl(e.target.value)} placeholder="Product image URL (optional)" aria-label="Product image URL"/>
+        <input value={newAttribution} onChange={(e) => setNewAttribution(e.target.value)} placeholder="Image attribution / license" aria-label="Image attribution / license"/>
+        <input value={newStyle} onChange={(e) => setNewStyle(e.target.value)} placeholder="Style tags, comma separated" aria-label="Style tags, comma separated"/>
+        <input value={newMaterial} onChange={(e) => setNewMaterial(e.target.value)} placeholder="Colors/materials, comma separated" aria-label="Colors/materials, comma separated"/>
         <div className="wf-three-fields">
-          <input inputMode="decimal" value={newWidthMm} onChange={(e) => setNewWidthMm(e.target.value)} placeholder="Width mm"/>
-          <input inputMode="decimal" value={newHeightMm} onChange={(e) => setNewHeightMm(e.target.value)} placeholder="Height mm"/>
-          <input inputMode="decimal" value={newDepthMm} onChange={(e) => setNewDepthMm(e.target.value)} placeholder="Depth mm"/>
+          <input inputMode="decimal" value={newWidthMm} onChange={(e) => setNewWidthMm(e.target.value)} placeholder="Width mm" aria-label="Width mm"/>
+          <input inputMode="decimal" value={newHeightMm} onChange={(e) => setNewHeightMm(e.target.value)} placeholder="Height mm" aria-label="Height mm"/>
+          <input inputMode="decimal" value={newDepthMm} onChange={(e) => setNewDepthMm(e.target.value)} placeholder="Depth mm" aria-label="Depth mm"/>
         </div>
         <label className="wf-inline-check">
           <input type="checkbox" checked={newDimensionsVerified} onChange={(e) => setNewDimensionsVerified(e.target.checked)}/>
@@ -733,15 +748,18 @@ export default function RoomStudioWorkflow({
         </label>
         <button type="submit" disabled={!apiBase || busy}>Add product</button>
       </form>
+      </details>
       <button type="button" disabled={!apiBase || !roomId || !maskAssetId || !productId || busy} onClick={replaceSelectedFurniture}>
-        <Sparkles size={14}/>Replace selected furniture and save version
+        <Sparkles size={14}/>Replace with this product and save
       </button>
-      <small>SDXL uses catalog metadata as text guidance. Exact SKU-level visual fidelity is not guaranteed unless separately evaluated.</small>
-    </div>
+      <small>Needs a saved room and a marked area. The model works from the product description, so the result will resemble the product, not copy it exactly.</small>
+      </div>
+    </details>
 
-    <div className="wf-step">
-      <div className="wf-step-title"><Sparkles size={14}/> 4. Preference feedback</div>
-      <p>Round {preferenceVersion + 1}: select a product, then say how you feel about it. Negative feedback is retained separately from the derived preference profile.</p>
+    <details className="tool">
+      <summary><ThumbsUp size={16}/> Teach it your taste</summary>
+      <div className="tool-body">
+      <p>Round {preferenceVersion + 1}: choose a product and say what you think. Later suggestions follow your answers.</p>
       {comparisonProducts.map((item) => <button
         type="button"
         key={item.id}
@@ -760,13 +778,15 @@ export default function RoomStudioWorkflow({
         {preferenceFeedbackType === "choose" ? "Save preference" : preferenceFeedbackType === "dislike" ? "Save dislike" : "Save not interested"}
       </button>
       {recommendations.slice(0, 3).map((item) => <div className="wf-recommendation" key={item.id}>
-        <span>{item.name}</span><small>Score {item.score ?? 0}{item.matchReasons?.length ? " · " + item.matchReasons.join("; ") : ""}</small>
+        <span>{item.name}</span><small>Score {item.score ?? 0}{item.matchReasons?.length ? ", " + item.matchReasons.join("; ") : ""}</small>
       </div>)}
-    </div>
+      </div>
+    </details>
 
-    <div className="wf-step">
-      <div className="wf-step-title"><Bot size={14}/> 5. Design agent</div>
-      <p>The bounded agent records tool steps and requires approval before calling the replacement service.</p>
+    <details className="tool">
+      <summary><Bot size={16}/> Design agent</summary>
+      <div className="tool-body">
+      <p>Prepares a replacement plan for you to approve. Nothing is generated before you say yes.</p>
       <button type="button" disabled={!apiBase || !roomId || !productId || !maskAssetId || busy} onClick={createWorkflow}>Prepare replacement plan</button>
       {workflow && <div className="wf-agent-run">
         <strong>Plan status: {workflow.status}</strong>
@@ -774,12 +794,14 @@ export default function RoomStudioWorkflow({
         {workflow.status === "awaiting_approval" && <button type="button" disabled={busy} onClick={approveWorkflow}><Check size={14}/>Approve plan</button>}
         {workflow.status === "approved" && <button type="button" disabled={busy} onClick={executeWorkflow}><Bot size={14}/>Execute approved plan</button>}
       </div>}
-    </div>
+      </div>
+    </details>
 
-    {generatedResult && roomId && <div className="wf-step">
-      <div className="wf-step-title">6. Saved versions</div>
-      <p>Use this list to reopen earlier results. The latest image comparison appears in the main workspace under “Review your furniture replacement”.</p>
-      <button type="button" disabled={busy} onClick={saveGeneratedVersion}>Save generated version</button>
+    {roomId && (generatedResult || designVersions.length > 0) && <details className="tool">
+      <summary><History size={16}/> Saved versions</summary>
+      <div className="tool-body">
+      <p>Earlier results for this room.</p>
+      <button type="button" disabled={busy || !generatedResult} onClick={saveGeneratedVersion}>Save generated version</button>
       {designVersions.length > 0 && <div className="wf-version-list">
         <strong>{designVersions.length} saved version{designVersions.length === 1 ? "" : "s"}</strong>
         {designVersions.map((version) => <div className="wf-version" key={version.id}>
@@ -790,11 +812,10 @@ export default function RoomStudioWorkflow({
         </div>)}
       </div>}
       {sourceImage && <div className="wf-compare-grid">
-        <div><span>ORIGINAL</span><img src={sourceImage} alt="Original room photograph"/></div>
-        <div><span>{historicalPreview ? "SAVED VERSION" : "CURRENT RESULT"}</span><img src={historicalPreview || generatedResult} alt="Generated room replacement"/></div>
+        <div><span>Original</span><img src={sourceImage} alt="Original room photograph"/></div>
+        <div><span>{historicalPreview ? "Saved version" : "Current result"}</span><img src={historicalPreview || generatedResult || sourceImage} alt="Generated room replacement"/></div>
       </div>}
-    </div>}
-    {message && <div className="wf-message">{message}</div>}
-    {error && <div className="wf-error" role="alert">{error}</div>}
-  </section>;
+      </div>
+    </details>}
+  </div>;
 }

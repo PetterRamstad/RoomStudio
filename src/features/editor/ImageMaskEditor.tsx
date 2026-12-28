@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Brush, Hand, Redo2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 
 type Point = { x: number; y: number };
 type Stroke = { points: Point[]; width: number };
@@ -25,7 +26,7 @@ export default function ImageMaskEditor({ imageDataUrl, onMaskChange }: Props) {
   const panStartRef = useRef<PanStart | null>(null);
   const strokesRef = useRef<Stroke[]>([]);
   const redoRef = useRef<Stroke[]>([]);
-  const [brushSize, setBrushSize] = useState(36);
+  const [brushSize, setBrushSize] = useState(48);
   const [overlayOpacity, setOverlayOpacity] = useState(48);
   const [hasPaint, setHasPaint] = useState(false);
   const [undoCount, setUndoCount] = useState(0);
@@ -46,8 +47,10 @@ export default function ImageMaskEditor({ imageDataUrl, onMaskChange }: Props) {
     let observer: ResizeObserver | null = null;
 
     const fitToView = () => {
-      const maxWidth = Math.max(1, container.clientWidth || frame.clientWidth || image.naturalWidth);
-      const maxHeight = 260;
+      // Hidden while the result is showing. Keep the last size until it is visible again.
+      if (!container.clientWidth || !container.clientHeight) return;
+      const maxWidth = container.clientWidth;
+      const maxHeight = container.clientHeight;
       const scale = Math.min(maxWidth / image.naturalWidth, maxHeight / image.naturalHeight);
       setDisplaySize({
         width: Math.max(1, Math.round(image.naturalWidth * scale)),
@@ -337,59 +340,54 @@ export default function ImageMaskEditor({ imageDataUrl, onMaskChange }: Props) {
   const canUndo = undoCount > 0 && !drawingRef.current;
   const canRedo = redoCount > 0 && !drawingRef.current;
 
-  return <div className="image-mask-editor">
+  return <div className="mask-editor">
     <div className="mask-toolbar">
-      <label>
-        Brush
-        <input aria-label="Brush diameter" type="range" min="8" max="100" step="4" value={brushSize} onChange={e => setBrushSize(Number(e.target.value))} />
-        <span>{brushSize}px</span>
+      <div className="segmented" role="group" aria-label="Tool">
+        <button type="button" aria-pressed={interactionMode === "paint"} onClick={() => setInteractionMode("paint")}><Brush size={16}/> Paint</button>
+        <button type="button" aria-pressed={interactionMode === "pan"} onClick={() => { setInteractionMode("pan"); setCursorPosition(null); }}><Hand size={16}/> Pan</button>
+      </div>
+      <label className="slider"><span>Brush</span>
+        <input aria-label="Brush diameter" type="range" min="8" max="160" step="4" value={brushSize} onChange={e => setBrushSize(Number(e.target.value))} />
       </label>
-      <label>
-        Overlay
+      <label className="slider"><span>Overlay</span>
         <input aria-label="Mask overlay opacity" type="range" min="15" max="75" step="5" value={overlayOpacity} onChange={e => handleOpacityChange(Number(e.target.value))} />
-        <span>{overlayOpacity}%</span>
       </label>
-      <div className="mask-history-controls">
-        <button type="button" onClick={undo} disabled={!canUndo || drawingRef.current} aria-label="Undo last mask stroke">Undo</button>
-        <button type="button" onClick={redo} disabled={!canRedo || drawingRef.current} aria-label="Redo mask stroke">Redo</button>
-        <button type="button" onClick={clearMask}>Clear</button>
+      <div className="button-row">
+        <button type="button" className="button icon-button" onClick={undo} disabled={!canUndo} aria-label="Undo last mask stroke" title="Undo"><Undo2 size={16}/></button>
+        <button type="button" className="button icon-button" onClick={redo} disabled={!canRedo} aria-label="Redo mask stroke" title="Redo"><Redo2 size={16}/></button>
+        <button type="button" className="button" onClick={clearMask} disabled={!hasPaint}>Clear</button>
+      </div>
+      <div className="button-row" role="group" aria-label="Zoom">
+        <button type="button" className="button icon-button" onClick={() => setZoom(value => Math.max(1, Number((value - 0.25).toFixed(2))))} disabled={zoom <= 1} aria-label="Zoom out" title="Zoom out"><ZoomOut size={16}/></button>
+        <button type="button" className="button zoom-value" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }} aria-label="Fit image to view" title="Fit image to view">{Math.round(zoom * 100)}%</button>
+        <button type="button" className="button icon-button" onClick={() => setZoom(value => Math.min(3, Number((value + 0.25).toFixed(2))))} disabled={zoom >= 3} aria-label="Zoom in" title="Zoom in"><ZoomIn size={16}/></button>
       </div>
     </div>
-    <div className="mask-view-controls" aria-label="Mask canvas navigation">
-      <button type="button" onClick={() => setZoom(value => Math.max(1, Number((value - 0.25).toFixed(2))))} disabled={zoom <= 1} aria-label="Zoom out">−</button>
-      <span>{Math.round(zoom * 100)}%</span>
-      <button type="button" onClick={() => setZoom(value => Math.min(3, Number((value + 0.25).toFixed(2))))} disabled={zoom >= 3} aria-label="Zoom in">+</button>
-      <button type="button" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }} aria-label="Fit image to view">Fit</button>
-      <button type="button" aria-pressed={interactionMode === "paint"} className={interactionMode === "paint" ? "active" : ""} onClick={() => setInteractionMode("paint")}>Paint</button>
-      <button type="button" aria-pressed={interactionMode === "pan"} className={interactionMode === "pan" ? "active" : ""} onClick={() => { setInteractionMode("pan"); setCursorPosition(null); }}>Pan</button>
-    </div>
-    <div className="mask-image-frame">
-      <img ref={imageRef} className="mask-image-sizer" src={imageDataUrl} alt="Room to edit" draggable={false} />
-      <div className="mask-image-stage" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}>
-        <img className="mask-source-view" src={imageDataUrl} alt="" aria-hidden="true" draggable={false} />
-        <canvas
-          ref={overlayRef}
-          aria-label={interactionMode === "paint" ? "Paint the furniture to replace" : "Pan the zoomed room image"}
-          style={{ cursor: interactionMode === "pan" ? (panDraggingRef.current ? "grabbing" : "grab") : "crosshair" }}
-          onPointerDown={start}
-          onPointerMove={move}
-          onPointerUp={finish}
-          onPointerCancel={finish}
-          onLostPointerCapture={finish}
-          onPointerLeave={() => { if (!drawingRef.current && !panDraggingRef.current) setCursorPosition(null); }}
-        />
-        {cursorPosition && interactionMode === "paint" && <span
-          className="mask-brush-cursor"
-          aria-hidden="true"
-          style={{ left: cursorPosition.x, top: cursorPosition.y, width: brushSize / zoom, height: brushSize / zoom }}
-        />}
+    <div className="mask-canvas-area">
+      <div className="mask-image-frame" style={displaySize ?? undefined}>
+        <img ref={imageRef} className="mask-image-sizer" src={imageDataUrl} alt="" aria-hidden="true" draggable={false} />
+        <div className="mask-image-stage" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}>
+          <img src={imageDataUrl} alt="" aria-hidden="true" draggable={false} />
+          <canvas
+            ref={overlayRef}
+            role="img"
+            aria-label={interactionMode === "paint" ? "Room photo. Paint over the furniture to replace" : "Room photo. Drag to move the zoomed image"}
+            style={{ cursor: interactionMode === "pan" ? "grab" : "none" }}
+            onPointerDown={start}
+            onPointerMove={move}
+            onPointerUp={finish}
+            onPointerCancel={finish}
+            onLostPointerCapture={finish}
+            onPointerLeave={() => { if (!drawingRef.current && !panDraggingRef.current) setCursorPosition(null); }}
+          />
+          {cursorPosition && interactionMode === "paint" && <span
+            className="mask-brush-cursor"
+            aria-hidden="true"
+            style={{ left: cursorPosition.x, top: cursorPosition.y, width: brushSize / zoom, height: brushSize / zoom }}
+          />}
+        </div>
       </div>
     </div>
     <canvas ref={maskRef} hidden />
-    <small role="status">
-      {hasPaint
-        ? `Mask ready. Red shows the area SwarmUI will inpaint. Up to ${MAX_HISTORY_STROKES} recent strokes can be undone.`
-        : "Paint over the furniture you want to replace. Only the painted area is selected."}
-    </small>
   </div>;
 }

@@ -20,10 +20,10 @@ The importer supports self-contained binary GLB files only. External .gltf files
 - src/services/glb/roomScene.ts: shared deterministic room/furniture geometry builder. Both the existing planner and exporter use the same furniture construction.
 - src/services/glb/exportGlb.ts: constructs a temporary export scene and invokes Three.js GLTFExporter.
 - src/services/glb/importGlb.ts: validates and parses GLB files, collects diagnostics, and disposes imported resources.
-- src/components/glb-experiment/GlbExperimentPanel.tsx: controls, status messages, and diagnostics.
-- src/components/glb-experiment/GlbSceneViewer.tsx: isolated Three.js viewer with automatic bounds-based camera framing.
-- src/ThreeRoom.tsx: existing planner viewer, updated to reuse the shared geometry builder while retaining its renderer and controls lifecycle.
-- src/App.tsx and src/styles.css: planner integration and responsive panel styles.
+- src/features/files/GlbPanel.tsx: controls, status messages, and diagnostics.
+- src/features/files/GlbSceneViewer.tsx: isolated Three.js viewer with automatic bounds-based camera framing.
+- src/features/planner/ThreeRoom.tsx: existing planner viewer, updated to reuse the shared geometry builder while retaining its renderer and controls lifecycle.
+- src/features/files/FilesDialog.tsx and src/styles/files.css: the dialog that contains the panel.
 
 The import path is browser-local. No GLB bytes are sent to the API. The imported scene is preview-only and is never mapped back to furniture state.
 

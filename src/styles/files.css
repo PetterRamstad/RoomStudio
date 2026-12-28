@@ -1,0 +1,11 @@
+.glb { border-top: 1px solid var(--line); padding-top: 22px; }
+.glb-viewer-shell { position: relative; height: 320px; overflow: hidden; background: var(--board); }
+.glb-viewer-canvas { position: absolute; inset: 0; }
+.glb-viewer-canvas canvas { display: block; width: 100%; height: 100%; }
+.glb-viewer-hint { position: absolute; bottom: 10px; left: 12px; font-size: 0.87rem; pointer-events: none; }
+.glb-viewer-error { position: absolute; inset: 12px 12px auto; padding: 10px; background: var(--danger-soft); color: var(--danger); }
+.glb-facts { display: flex; flex-direction: column; gap: 8px; font-size: 0.93rem; overflow-wrap: anywhere; }
+.glb-facts dl { display: flex; flex-wrap: wrap; gap: 6px 22px; }
+.glb-facts dl div { display: flex; gap: 6px; }
+.glb-facts dt { color: var(--ink-soft); }
+.glb-facts dd { font-weight: 600; }

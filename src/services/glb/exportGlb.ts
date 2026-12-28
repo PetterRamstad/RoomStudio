@@ -1,12 +1,12 @@
 import * as THREE from "three";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
-import { addRoomLighting, buildRoomScene } from "./roomScene";
+import { addRoomLighting, buildRoomScene, disposeObjectResources } from "./roomScene";
 import type { Item } from "./roomScene";
 
 export type GlbExportInput = { items: Item[]; width: number; depth: number };
 
 export async function exportRoomToGlb(input: GlbExportInput): Promise<Blob> {
-  const scene = buildRoomScene({ ...input, includeGrid: false });
+  const scene = buildRoomScene(input);
   addRoomLighting(scene, input.width, input.depth);
   scene.name = "RoomStudio_Scene";
   try {
@@ -24,22 +24,6 @@ export async function exportRoomToGlb(input: GlbExportInput): Promise<Blob> {
     }
     return new Blob([output], { type: "model/gltf-binary" });
   } finally {
-    disposeScene(scene);
+    disposeObjectResources(scene);
   }
-}
-
-function disposeScene(scene: THREE.Scene): void {
-  const geometries = new Set<THREE.BufferGeometry>();
-  const materials = new Set<THREE.Material>();
-  scene.traverse((object) => {
-    const candidate = object as THREE.Object3D & {
-      geometry?: THREE.BufferGeometry;
-      material?: THREE.Material | THREE.Material[];
-    };
-    if (candidate.geometry) geometries.add(candidate.geometry);
-    const assigned = candidate.material;
-    (Array.isArray(assigned) ? assigned : assigned ? [assigned] : []).forEach((material) => materials.add(material));
-  });
-  geometries.forEach((geometry) => geometry.dispose());
-  materials.forEach((material) => material.dispose());
 }
